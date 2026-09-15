@@ -1,0 +1,21 @@
+[
+  {
+    "id": 0,
+    "idfLocation": "D:/Softwares/EspressIF/IDF/",
+    "idfVersion": "5.5.5",
+    "active": true,
+    "systemGitExecutablePath": "D:/Softwares/ESP-IDF/IDE/tools/idf-git/2.44.0/cmd/git.exe",
+    "systemPythonExecutablePath": "D:/Softwares/ESP-IDF/IDE/python_env/idf5.5_py3.11_env/Scripts/python.exe",
+    "envVars": {
+      "PATH": "D:\\Softwares\\ESP-IDF\\IDE\\tools\\xtensa-esp-elf-gdb\\17.1_20260402\\xtensa-esp-elf-gdb\\bin;D:\\Softwares\\ESP-IDF\\IDE\\tools\\xtensa-esp-elf\\esp-14.2.0_20260121\\xtensa-esp-elf\\bin;D:\\Softwares\\ESP-IDF\\IDE\\tools\\riscv32-esp-elf\\esp-14.2.0_20260121\\riscv32-esp-elf\\bin;D:\\Softwares\\ESP-IDF\\IDE\\tools\\esp32ulp-elf\\2.38_20240113\\esp32ulp-elf\\bin;D:\\Softwares\\ESP-IDF\\IDE\\tools\\cmake\\3.30.2\\bin;D:\\Softwares\\ESP-IDF\\IDE\\tools\\openocd-esp32\\v0.12.0-esp32-20260831\\openocd-esp32\\bin;D:\\Softwares\\ESP-IDF\\IDE\\tools\\ninja\\1.12.1\\;D:\\Softwares\\ESP-IDF\\IDE\\tools\\idf-exe\\1.0.3\\;D:\\Softwares\\ESP-IDF\\IDE\\tools\\ccache\\4.12.1\\ccache-4.12.1-windows-x86_64;D:\\Softwares\\ESP-IDF\\IDE\\tools\\dfu-util\\0.11\\dfu-util-0.11-win64;D:\\Softwares\\ESP-IDF\\IDE\\python_env\\idf5.5_py3.11_env\\Scripts;D:\\Softwares\\EspressIF\\IDF\\tools;%PATH%",
+      "IDF_COMPONENT_MANAGER": "1",
+      "OPENOCD_SCRIPTS": "D:\\Softwares\\ESP-IDF\\IDE\\tools\\openocd-esp32\\v0.12.0-esp32-20260831\\openocd-esp32\\share\\openocd\\scripts",
+      "IDF_DEACTIVATE_FILE_PATH": "C:\\Users\\MSI\\AppData\\Local\\Temp\\tmpqxq_97oyidf_27228",
+      "IDF_MAINTAINER": "1",
+      "IDF_CCACHE_ENABLE": "1",
+      "IDF_PYTHON_ENV_PATH": "D:\\Softwares\\ESP-IDF\\IDE\\python_env\\idf5.5_py3.11_env",
+      "ESP_IDF_VERSION": "5.5.5",
+      "ESP_ROM_ELF_DIR": "D:\\Softwares\\ESP-IDF\\IDE\\tools\\esp-rom-elfs\\20260528\\"
+    }
+  }
+]
