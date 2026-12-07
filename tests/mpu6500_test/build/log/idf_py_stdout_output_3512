@@ -1,0 +1,127 @@
+Command: D:\Softwares\ESP-IDF\IDE\python_env\idf5.5_py3.11_env\Scripts\python.exe D:\Softwares\EspressIF\IDF\tools/idf_monitor.py -p COM5 -b 115200 --toolchain-prefix xtensa-esp32s3-elf- --target esp32s3 --revision 0 D:\Others\Myself\Personal\Programming\GitHub\3D-Mouse-Project\tests\mpu6500_test\build\app-template.elf D:\Others\Myself\Personal\Programming\GitHub\3D-Mouse-Project\tests\mpu6500_test\build\bootloader\bootloader.elf --force-color -m 'D:\Softwares\ESP-IDF\IDE\python_env\idf5.5_py3.11_env\Scripts\python.exe' 'D:\Softwares\EspressIF\IDF\tools\idf.py'
+ESP-ROM:esp32s3-20210327
+Build:Mar 27 2021
+rst:0x1 (POWERON),boot:0x8 (SPI_FAST_FLASH_BOOT)
+SPIWP:0xee
+mode:DIO, clock div:1
+load:0x3fce2820,len:0x13ec
+load:0x403c8700,len:0xccc
+load:0x403cb700,len:0x2edc
+entry 0x403c8918
+[0;32mI (24) boot: ESP-IDF v5.5.5-779-g042e88e6bf 2nd stage bootloader[0m
+[0;32mI (25) boot: compile time Sep 15 2026 23:45:59[0m
+[0;32mI (25) boot: chip revision: v0.2[0m
+[0;32mI (26) boot.esp32s3: Boot SPI Speed : 80MHz[0m
+[0;32mI (30) boot.esp32s3: SPI Mode       : DIO[0m
+[0;32mI (34) boot.esp32s3: SPI Flash Size : 2MB[0m
+[0;32mI (38) boot: Partition Table:[0m
+[0;32mI (40) boot: ## Label            Usage          Type ST Offset   Length[0m
+[0;32mI (46) boot:  0 nvs              WiFi data        01 02 00009000 00006000[0m
+[0;32mI (53) boot:  1 phy_init         RF data          01 01 0000f000 00001000[0m
+[0;32mI (59) boot:  2 factory          factory app      00 00 00010000 00100000[0m
+[0;32mI (66) esp_image: segment 0: paddr=00010020 vaddr=3c020020 size=0b3dch ( 46044) map[0m
+[0;32mI (82) esp_image: segment 1: paddr=0001b404 vaddr=3fc92b00 size=02f00h ( 12032) load[0m
+[0;32mI (85) esp_image: segment 2: paddr=0001e30c vaddr=40374000 size=01d0ch (  7436) load[0m
+[0;32mI (90) esp_image: segment 3: paddr=00020020 vaddr=42000020 size=1765ch ( 95836) map[0m
+[0;32mI (113) esp_image: segment 4: paddr=00037684 vaddr=40375d0c size=0cda8h ( 52648) load[0m
+[0;32mI (125) esp_image: segment 5: paddr=00044434 vaddr=50000000 size=00020h (    32) load[0m
+[0;32mI (131) boot: Loaded app from partition at offset 0x10000[0m
+[0;32mI (138) cpu_start: Multicore app[0m
+[0;32mI (147) cpu_start: GPIO 44 and 43 are used as console UART I/O pins[0m
+[0;32mI (147) cpu_start: Pro cpu start user code[0m
+[0;32mI (147) cpu_start: cpu freq: 160000000 Hz[0m
+[0;32mI (149) app_init: Application information:[0m
+[0;32mI (153) app_init: Project name:     app-template[0m
+[0;32mI (157) app_init: App version:      0759057[0m
+[0;32mI (161) app_init: Compile time:     Sep 15 2026 23:43:43[0m
+[0;32mI (166) app_init: ELF file SHA256:  3e6457ed0...[0m
+[0;32mI (170) app_init: ESP-IDF:          v5.5.5-779-g042e88e6bf[0m
+[0;32mI (175) efuse_init: Min chip rev:     v0.0[0m
+[0;32mI (179) efuse_init: Max chip rev:     v0.99 [0m
+[0;32mI (183) efuse_init: Chip rev:         v0.2[0m
+[0;32mI (187) heap_init: Initializing. RAM available for dynamic allocation:[0m
+[0;32mI (194) heap_init: At 3FC96320 len 000533F0 (332 KiB): RAM[0m
+[0;32mI (199) heap_init: At 3FCE9710 len 00005724 (21 KiB): RAM[0m
+[0;32mI (204) heap_init: At 3FCF0000 len 00008000 (32 KiB): DRAM[0m
+[0;32mI (209) heap_init: At 600FE000 len 00001FE8 (7 KiB): RTCRAM[0m
+[0;32mI (215) spi_flash: detected chip: mxic[0m
+[0;32mI (218) spi_flash: flash io: dio[0m
+[0;33mW (221) spi_flash: Detected size(16384k) larger than the size in the binary image header(2048k). Using the size in the binary image header.[0m
+[0;32mI (233) sleep_gpio: Configure to isolate all GPIO pins in sleep state[0m
+[0;32mI (239) sleep_gpio: Enable automatic switching of GPIO sleep configuration[0m
+[0;32mI (246) main_task: Started on CPU0[0m
+[0;32mI (266) main_task: Calling app_main()[0m
+[0;32mI (266) MPU6500: WHO_AM_I = 0x70[0m
+[0;32mI (366) MPU6500: Accel: X=5596 Y=-9416 Z=-11384 | Gyro: X=1313 Y=-980 Z=245 | Temp: 47.49 C[0m
+[0;32mI (866) MPU6500: Accel: X=2972 Y=-9180 Z=-12572 | Gyro: X=-1414 Y=-4622 Z=1433 | Temp: 47.82 C[0m
+[0;32mI (1366) MPU6500: Accel: X=3140 Y=-10016 Z=-13204 | Gyro: X=893 Y=-1093 Z=-72 | Temp: 47.49 C[0m
+[0;32mI (1866) MPU6500: Accel: X=3552 Y=-9596 Z=-12796 | Gyro: X=-314 Y=-759 Z=827 | Temp: 47.68 C[0m
+[0;32mI (2366) MPU6500: Accel: X=2916 Y=-9720 Z=-11792 | Gyro: X=351 Y=307 Z=32 | Temp: 47.64 C[0m
+[0;32mI (2866) MPU6500: Accel: X=1012 Y=-12692 Z=-13452 | Gyro: X=8577 Y=-5571 Z=4172 | Temp: 47.82 C[0m
+[0;32mI (3366) MPU6500: Accel: X=-368 Y=-19016 Z=-14792 | Gyro: X=1494 Y=1678 Z=-118 | Temp: 47.64 C[0m
+[0;32mI (3866) MPU6500: Accel: X=1396 Y=-14928 Z=-8864 | Gyro: X=19890 Y=-8897 Z=7438 | Temp: 47.68 C[0m
+[0;32mI (4366) MPU6500: Accel: X=2160 Y=-8360 Z=-5732 | Gyro: X=-7766 Y=897 Z=-2983 | Temp: 47.78 C[0m
+[0;32mI (4866) MPU6500: Accel: X=12 Y=-26128 Z=-3808 | Gyro: X=2783 Y=-2317 Z=2711 | Temp: 47.97 C[0m
+[0;32mI (5366) MPU6500: Accel: X=-1056 Y=-7664 Z=-6672 | Gyro: X=-10495 Y=-2305 Z=-1302 | Temp: 47.64 C[0m
+[0;32mI (5866) MPU6500: Accel: X=-924 Y=-1072 Z=-5264 | Gyro: X=-28035 Y=8472 Z=-649 | Temp: 47.78 C[0m
+[0;32mI (6366) MPU6500: Accel: X=-600 Y=-1396 Z=3888 | Gyro: X=-24769 Y=6217 Z=-549 | Temp: 47.78 C[0m
+[0;32mI (6866) MPU6500: Accel: X=608 Y=-912 Z=356 | Gyro: X=-14639 Y=4453 Z=100 | Temp: 47.92 C[0m
+[0;32mI (7366) MPU6500: Accel: X=3524 Y=-28056 Z=-6632 | Gyro: X=-707 Y=5645 Z=9607 | Temp: 47.68 C[0m
+[0;32mI (7866) MPU6500: Accel: X=1224 Y=-19264 Z=-2548 | Gyro: X=-2824 Y=-5420 Z=6286 | Temp: 47.92 C[0m
+[0;32mI (8366) MPU6500: Accel: X=-2004 Y=-19032 Z=-7808 | Gyro: X=2818 Y=-7431 Z=-5275 | Temp: 47.82 C[0m
+[0;32mI (8866) MPU6500: Accel: X=856 Y=-15320 Z=-1968 | Gyro: X=-10934 Y=6029 Z=-8723 | Temp: 47.78 C[0m
+[0;32mI (9366) MPU6500: Accel: X=-1376 Y=-13784 Z=-7892 | Gyro: X=208 Y=-909 Z=2115 | Temp: 47.64 C[0m
+[0;32mI (9866) MPU6500: Accel: X=-2216 Y=-13540 Z=-8584 | Gyro: X=-200 Y=140 Z=340 | Temp: 48.01 C[0m
+[0;32mI (10366) MPU6500: Accel: X=-2136 Y=-13224 Z=-7984 | Gyro: X=-280 Y=191 Z=-99 | Temp: 48.11 C[0m
+[0;32mI (10866) MPU6500: Accel: X=-1972 Y=-13300 Z=-8916 | Gyro: X=-133 Y=430 Z=156 | Temp: 47.78 C[0m
+[0;32mI (11366) MPU6500: Accel: X=-1624 Y=-13156 Z=-8296 | Gyro: X=-229 Y=280 Z=-66 | Temp: 48.01 C[0m
+[0;32mI (11866) MPU6500: Accel: X=-1684 Y=-12960 Z=-8580 | Gyro: X=96 Y=946 Z=-352 | Temp: 47.82 C[0m
+[0;32mI (12366) MPU6500: Accel: X=-1416 Y=-12972 Z=-8664 | Gyro: X=-179 Y=245 Z=233 | Temp: 48.11 C[0m
+[0;32mI (12866) MPU6500: Accel: X=-1612 Y=-12752 Z=-8568 | Gyro: X=-80 Y=160 Z=179 | Temp: 47.97 C[0m
+[0;32mI (13366) MPU6500: Accel: X=-1384 Y=-12948 Z=-8744 | Gyro: X=0 Y=367 Z=81 | Temp: 48.15 C[0m
+[0;32mI (13866) MPU6500: Accel: X=-1360 Y=-13084 Z=-8924 | Gyro: X=-140 Y=209 Z=-5 | Temp: 48.11 C[0m
+[0;32mI (14366) MPU6500: Accel: X=-1308 Y=-13032 Z=-8872 | Gyro: X=-58 Y=524 Z=-58 | Temp: 48.01 C[0m
+[0;32mI (14866) MPU6500: Accel: X=-1500 Y=-12880 Z=-8956 | Gyro: X=-1346 Y=-205 Z=2394 | Temp: 48.11 C[0m
+[0;32mI (15366) MPU6500: Accel: X=-1880 Y=-12684 Z=-9944 | Gyro: X=-2758 Y=-110 Z=1821 | Temp: 48.01 C[0m
+[0;32mI (15866) MPU6500: Accel: X=-2152 Y=-7804 Z=-14184 | Gyro: X=-3493 Y=-1373 Z=-547 | Temp: 48.11 C[0m
+[0;32mI (16366) MPU6500: Accel: X=-1412 Y=-4656 Z=-13972 | Gyro: X=-2381 Y=1610 Z=304 | Temp: 47.97 C[0m
+[0;32mI (16866) MPU6500: Accel: X=-1444 Y=-8520 Z=-15036 | Gyro: X=4557 Y=269 Z=-1596 | Temp: 47.97 C[0m
+[0;32mI (17366) MPU6500: Accel: X=-2600 Y=-6468 Z=-15056 | Gyro: X=-5259 Y=-19798 Z=9804 | Temp: 48.01 C[0m
+[0;32mI (17866) MPU6500: Accel: X=-4184 Y=-4092 Z=-14120 | Gyro: X=-3822 Y=-3664 Z=3334 | Temp: 48.11 C[0m
+[0;32mI (18366) MPU6500: Accel: X=-5104 Y=-3016 Z=-14356 | Gyro: X=43 Y=219 Z=2144 | Temp: 48.34 C[0m
+[0;32mI (18866) MPU6500: Accel: X=-5528 Y=-2592 Z=-14376 | Gyro: X=-213 Y=-574 Z=1083 | Temp: 48.15 C[0m
+[0;32mI (19366) MPU6500: Accel: X=-5984 Y=-2280 Z=-13968 | Gyro: X=1008 Y=1041 Z=992 | Temp: 48.20 C[0m
+[0;32mI (19866) MPU6500: Accel: X=-5668 Y=-2396 Z=-14076 | Gyro: X=-28 Y=322 Z=329 | Temp: 48.11 C[0m
+[0;32mI (20366) MPU6500: Accel: X=-5800 Y=-2528 Z=-14184 | Gyro: X=-165 Y=247 Z=179 | Temp: 48.11 C[0m
+[0;32mI (20866) MPU6500: Accel: X=-5916 Y=-2500 Z=-14080 | Gyro: X=-227 Y=177 Z=226 | Temp: 48.11 C[0m
+[0;32mI (21366) MPU6500: Accel: X=-5920 Y=-2368 Z=-14136 | Gyro: X=-138 Y=181 Z=236 | Temp: 48.15 C[0m
+[0;32mI (21866) MPU6500: Accel: X=-5960 Y=-2364 Z=-14116 | Gyro: X=-116 Y=205 Z=323 | Temp: 48.29 C[0m
+[0;32mI (22366) MPU6500: Accel: X=-5864 Y=-2404 Z=-14000 | Gyro: X=-72 Y=311 Z=-10 | Temp: 47.97 C[0m
+[0;32mI (22866) MPU6500: Accel: X=-5924 Y=-2372 Z=-14052 | Gyro: X=-130 Y=255 Z=123 | Temp: 48.11 C[0m
+[0;32mI (23366) MPU6500: Accel: X=-7076 Y=-5044 Z=-17024 | Gyro: X=-10778 Y=-4193 Z=-7987 | Temp: 47.97 C[0m
+[0;32mI (23866) MPU6500: Accel: X=-11732 Y=-4340 Z=-10972 | Gyro: X=-7011 Y=1468 Z=-2666 | Temp: 47.97 C[0m
+[0;32mI (24366) MPU6500: Accel: X=-10096 Y=-4280 Z=-10440 | Gyro: X=-912 Y=1338 Z=326 | Temp: 47.97 C[0m
+[0;32mI (24866) MPU6500: Accel: X=-10552 Y=-4272 Z=-10912 | Gyro: X=973 Y=79 Z=1187 | Temp: 48.11 C[0m
+[0;32mI (25366) MPU6500: Accel: X=-10532 Y=-2848 Z=-9760 | Gyro: X=692 Y=990 Z=-28 | Temp: 48.11 C[0m
+[0;32mI (25866) MPU6500: Accel: X=-8924 Y=-2300 Z=-12820 | Gyro: X=386 Y=1830 Z=-7605 | Temp: 48.11 C[0m
+[0;32mI (26366) MPU6500: Accel: X=-6120 Y=-7292 Z=-15660 | Gyro: X=14835 Y=3600 Z=14295 | Temp: 48.15 C[0m
+[0;32mI (26866) MPU6500: Accel: X=-2504 Y=-9364 Z=-15980 | Gyro: X=-10240 Y=9898 Z=-4080 | Temp: 48.11 C[0m
+[0;32mI (27366) MPU6500: Accel: X=-1704 Y=-9400 Z=-14996 | Gyro: X=-16622 Y=5094 Z=-3706 | Temp: 47.97 C[0m
+[0;32mI (27866) MPU6500: Accel: X=-7208 Y=-8780 Z=-16548 | Gyro: X=-12251 Y=5696 Z=-5232 | Temp: 48.11 C[0m
+[0;32mI (28366) MPU6500: Accel: X=-5092 Y=-7212 Z=-12128 | Gyro: X=-2001 Y=773 Z=-2197 | Temp: 48.11 C[0m
+[0;32mI (28866) MPU6500: Accel: X=-1700 Y=-7452 Z=-13944 | Gyro: X=10029 Y=63 Z=-1087 | Temp: 48.20 C[0m
+[0;32mI (29366) MPU6500: Accel: X=-6368 Y=-1592 Z=-18044 | Gyro: X=-21157 Y=-30855 Z=23484 | Temp: 47.97 C[0m
+[0;32mI (29866) MPU6500: Accel: X=2028 Y=-8712 Z=-12696 | Gyro: X=-3376 Y=-2143 Z=2258 | Temp: 47.97 C[0m
+[0;32mI (30366) MPU6500: Accel: X=1908 Y=-8556 Z=-12948 | Gyro: X=-180 Y=252 Z=129 | Temp: 48.15 C[0m
+[0;32mI (30866) MPU6500: Accel: X=1816 Y=-8556 Z=-13080 | Gyro: X=-10 Y=366 Z=-15 | Temp: 47.97 C[0m
+[0;32mI (31366) MPU6500: Accel: X=1800 Y=-8504 Z=-13088 | Gyro: X=-114 Y=287 Z=121 | Temp: 48.29 C[0m
+[0;32mI (31866) MPU6500: Accel: X=1756 Y=-8528 Z=-13036 | Gyro: X=-95 Y=299 Z=112 | Temp: 47.78 C[0m
+[0;32mI (32366) MPU6500: Accel: X=1800 Y=-8504 Z=-13024 | Gyro: X=-53 Y=327 Z=60 | Temp: 47.97 C[0m
+[0;32mI (32866) MPU6500: Accel: X=1796 Y=-8420 Z=-13012 | Gyro: X=-114 Y=281 Z=103 | Temp: 47.82 C[0m
+[0;32mI (33366) MPU6500: Accel: X=1696 Y=-8456 Z=-13140 | Gyro: X=-122 Y=307 Z=79 | Temp: 47.78 C[0m
+[0;32mI (33866) MPU6500: Accel: X=1780 Y=-8444 Z=-12984 | Gyro: X=-108 Y=307 Z=67 | Temp: 47.97 C[0m
+[0;32mI (34366) MPU6500: Accel: X=1700 Y=-8388 Z=-13112 | Gyro: X=-106 Y=302 Z=102 | Temp: 47.82 C[0m
+[0;32mI (34866) MPU6500: Accel: X=1804 Y=-8420 Z=-13100 | Gyro: X=-127 Y=279 Z=106 | Temp: 48.11 C[0m
+[0;32mI (35366) MPU6500: Accel: X=1800 Y=-8452 Z=-13104 | Gyro: X=-162 Y=252 Z=208 | Temp: 47.97 C[0m
+[0;32mI (35866) MPU6500: Accel: X=1688 Y=-8448 Z=-13152 | Gyro: X=-38 Y=356 Z=42 | Temp: 47.82 C[0m
+[0;32mI (36366) MPU6500: Accel: X=1688 Y=-8236 Z=-13196 | Gyro: X=-534 Y=-49 Z=687 | Temp: 48.11 C[0m

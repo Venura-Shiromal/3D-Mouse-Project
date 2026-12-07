@@ -1,0 +1,9 @@
+
+
+# Load bootloader symbols
+set confirm off
+    add-symbol-file D:/Others/Myself/Personal/Programming/GitHub/3D-Mouse-Project/tests/mpu6500_test/build/bootloader/bootloader.elf
+set confirm on
+
+# Load application symbols
+file D:/Others/Myself/Personal/Programming/GitHub/3D-Mouse-Project/tests/mpu6500_test/build/app-template.elf

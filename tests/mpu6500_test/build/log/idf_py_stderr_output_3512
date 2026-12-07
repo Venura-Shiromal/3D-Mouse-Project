@@ -1,0 +1,8 @@
+Command: D:\Softwares\ESP-IDF\IDE\python_env\idf5.5_py3.11_env\Scripts\python.exe D:\Softwares\EspressIF\IDF\tools/idf_monitor.py -p COM5 -b 115200 --toolchain-prefix xtensa-esp32s3-elf- --target esp32s3 --revision 0 D:\Others\Myself\Personal\Programming\GitHub\3D-Mouse-Project\tests\mpu6500_test\build\app-template.elf D:\Others\Myself\Personal\Programming\GitHub\3D-Mouse-Project\tests\mpu6500_test\build\bootloader\bootloader.elf --force-color -m 'D:\Softwares\ESP-IDF\IDE\python_env\idf5.5_py3.11_env\Scripts\python.exe' 'D:\Softwares\EspressIF\IDF\tools\idf.py'
+--- WARNING: GDB cannot open serial ports accessed as COMx
+--- NOTE: Using \\.\COM5 instead...
+--- esp-idf-monitor 1.10.0 on \\.\COM5 115200
+--- Quit: Ctrl+] | Menu: Ctrl+T | Help: Ctrl+T followed by Ctrl+H
+--- 0x403c8700: _stext at ??:?
+--- 0x403c8918: call_start_cpu0 at D:/Softwares/EspressIF/IDF/components/bootloader/subproject/main/bootloader_start.c:27
+

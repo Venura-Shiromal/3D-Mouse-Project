@@ -1,0 +1,6 @@
+source "D:/Softwares/EspressIF/IDF/components/bootloader/Kconfig.projbuild"
+source "D:/Softwares/EspressIF/IDF/components/esp_app_format/Kconfig.projbuild"
+source "D:/Softwares/EspressIF/IDF/components/esp_rom/Kconfig.projbuild"
+source "D:/Softwares/EspressIF/IDF/components/esptool_py/Kconfig.projbuild"
+source "D:/Softwares/EspressIF/IDF/components/partition_table/Kconfig.projbuild"
+source "D:/Others/Myself/Personal/Programming/GitHub/3D-Mouse-Project/tests/mpu6500_test/main/Kconfig.projbuild"
