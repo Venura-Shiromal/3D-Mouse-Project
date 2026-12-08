@@ -140,25 +140,35 @@ function finishDriftCalibration() {
   calibrateBtn.disabled = false;
   calibrateBtn.textContent = 'Calibrate';
 
-  if (calSamples.length >= 2) {
-    const first = calSamples[0];
-    const last = calSamples[calSamples.length - 1];
-    const dt = last.t - first.t;
+  if (calSamples.length >= 4) {
+    const mid = Math.floor(calSamples.length / 2);
+    const firstHalf = calSamples.slice(0, mid);
+    const secondHalf = calSamples.slice(mid);
 
-    if (dt > 0.25) {
-      driftRateRoll = (last.r - first.r) / dt;
-      driftRatePitch = (last.p - first.p) / dt;
-      driftRateYaw = (last.y - first.y) / dt;
+    const avgT1 = firstHalf.reduce((s, x) => s + x.t, 0) / firstHalf.length;
+    const avgT2 = secondHalf.reduce((s, x) => s + x.t, 0) / secondHalf.length;
+    const dt = avgT2 - avgT1;
+
+    const avgY1 = firstHalf.reduce((s, x) => s + x.y, 0) / firstHalf.length;
+    const avgY2 = secondHalf.reduce((s, x) => s + x.y, 0) / secondHalf.length;
+
+    const avgR1 = firstHalf.reduce((s, x) => s + x.r, 0) / firstHalf.length;
+    const avgR2 = secondHalf.reduce((s, x) => s + x.r, 0) / secondHalf.length;
+
+    const avgP1 = firstHalf.reduce((s, x) => s + x.p, 0) / firstHalf.length;
+    const avgP2 = secondHalf.reduce((s, x) => s + x.p, 0) / secondHalf.length;
+
+    if (dt > 0.2) {
+      driftRateRoll = (avgR2 - avgR1) / dt;
+      driftRatePitch = (avgP2 - avgP1) / dt;
+      driftRateYaw = (avgY2 - avgY1) / dt;
     }
 
-    const avgR = calSamples.reduce((sum, s) => sum + s.r, 0) / calSamples.length;
-    const avgP = calSamples.reduce((sum, s) => sum + s.p, 0) / calSamples.length;
-    const avgY = calSamples.reduce((sum, s) => sum + s.y, 0) / calSamples.length;
-
+    const last = calSamples[calSamples.length - 1];
     driftAnchorTimeSec = last.t;
-    offsetRoll = avgR;
-    offsetPitch = avgP;
-    offsetYaw = avgY;
+    offsetRoll = last.r;
+    offsetPitch = last.p;
+    offsetYaw = last.y;
     updateDisplayFromSerial();
     setStatus('Calibrated — drift compensated & zeroed', 'connected');
   } else {
