@@ -29,10 +29,10 @@ body {
   position: fixed;
   top: 16px;
   left: 16px;
-  width: 270px;
+  width: 280px;
   padding: 16px;
   border-radius: 12px;
-  background: rgba(15, 23, 42, 0.86);
+  background: rgba(15, 23, 42, 0.88);
   border: 1px solid #334155;
   backdrop-filter: blur(8px);
   display: flex;
@@ -44,6 +44,25 @@ h1 {
   font-size: 16px;
   font-weight: 600;
   color: #38bdf8;
+}
+
+.status {
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.status.connected {
+  color: #4ade80;
+}
+
+.status.error {
+  color: #f87171;
+}
+
+.btn-row {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 8px;
 }
 
 .hint {
@@ -101,6 +120,16 @@ button {
   cursor: pointer;
 }
 
+button.secondary {
+  background: #334155;
+  color: #f8fafc;
+}
+
 button:hover {
   filter: brightness(1.06);
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }

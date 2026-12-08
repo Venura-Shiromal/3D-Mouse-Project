@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MPU Plate Visualizer — Manual Test</title>
+  <title>MPU Plate Visualizer — Live Serial</title>
   <link rel="stylesheet" href="./style.css" />
   <script type="importmap">
     {
@@ -17,8 +17,14 @@
   <main id="canvas-container"></main>
 
   <aside id="hud">
-    <h1>MPU Plate Test</h1>
-    <p class="hint">Drag with mouse or touchpad to tilt/turn. Hold <strong>Shift</strong> while dragging to roll.</p>
+    <h1>MPU Plate Visualizer</h1>
+    <p id="status" class="status">Disconnected (manual drag active)</p>
+
+<div class="btn-row">
+      <button id="connect-btn" type="button">Connect Serial</button>
+      <button id="zero-btn" type="button" class="secondary">Zero</button>
+      <button id="calibrate-btn" type="button" class="secondary">Calibrate</button>
+    </div>
 
     <div class="readouts">
       <div class="row"><span>Roll</span><strong id="roll-val">0.0°</strong></div>
@@ -26,12 +32,14 @@
       <div class="row"><span>Yaw</span><strong id="yaw-val">0.0°</strong></div>
     </div>
 
+    <p class="hint">When disconnected: drag to tilt/turn, hold <strong>Shift</strong> to roll, or use the slider.</p>
+
     <div class="control">
-      <label for="roll-slider">Roll Adjust</label>
+      <label for="roll-slider">Manual Roll Adjust</label>
       <input id="roll-slider" type="range" min="-180" max="180" step="0.5" value="0" />
     </div>
 
-    <button id="reset-btn" type="button">Reset Orientation</button>
+    <button id="reset-btn" type="button" class="secondary">Reset Manual / Zero</button>
   </aside>
 
   <script type="module" src="./app.js"></script>
