@@ -1,81 +1,213 @@
 import * as THREE from 'three';
 
-const container = document.getElementById('canvas-container');
-const statusEl = document.getElementById('status');
-const connectBtn = document.getElementById('connect-btn');
-const zeroBtn = document.getElementById('zero-btn');
-const calibrateBtn = document.getElementById('calibrate-btn');
-const rollEl = document.getElementById('roll-val');
-const pitchEl = document.getElementById('pitch-val');
-const yawEl = document.getElementById('yaw-val');
-const rollSlider = document.getElementById('roll-slider');
-const resetBtn = document.getElementById('reset-btn');
+// --- Safe DOM helpers ---
+const $ = (id) => document.getElementById(id);
 
-// 1. Scene, Camera, and Renderer
+const canvasContainer = $('canvas-container');
+const statusEl = $('status');
+const connectBtn = $('connectBtn');
+const calibrateBtn = $('calibrateBtn');
+const wsUrlInput = $('wsUrlInput');
+const connectWsBtn = $('connectWsBtn');
+const wsStatusEl = $('wsStatus');
+
+const rollValEl = $('roll-val');
+const pitchValEl = $('pitch-val');
+const yawValEl = $('yaw-val');
+const rollSlider = $('roll-slider');
+const resetBtn = $('reset-btn');
+
+function setMainStatus(text, type = '') {
+  if (!statusEl) return;
+  statusEl.textContent = text;
+  statusEl.className = `status${type ? ` ${type}` : ''}`;
+}
+
+function setWsStatus(text, type = '') {
+  if (!wsStatusEl) return;
+  wsStatusEl.textContent = text;
+  wsStatusEl.className = `status wifi-status${type ? ` ${type}` : ''}`;
+}
+
+// --- Three.js Scene Setup ---
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0f172a);
 
-const camera = new THREE.PerspectiveCamera(
-  45,
-  window.innerWidth / window.innerHeight,
-  0.1,
-  100
-);
-camera.position.set(0, 4.2, 6.8);
+const width = canvasContainer ? canvasContainer.clientWidth || window.innerWidth : window.innerWidth;
+const height = canvasContainer ? canvasContainer.clientHeight || window.innerHeight : window.innerHeight;
+
+const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 100);
+camera.position.set(0, 2.6, 4.8);
 camera.lookAt(0, 0, 0);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-container.appendChild(renderer.domElement);
+renderer.setSize(width, height);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 
-// 2. Lighting and Reference Grid
-const grid = new THREE.GridHelper(10, 10, 0x334155, 0x1e293b);
-grid.position.y = -1.8;
-scene.add(grid);
+if (canvasContainer) {
+  canvasContainer.innerHTML = '';
+  canvasContainer.appendChild(renderer.domElement);
+}
 
-const ambientLight = new THREE.AmbientLight(0xffffff, 0.75);
+// Lighting & Grid
+const ambientLight = new THREE.AmbientLight(0xffffff, 0.7);
 scene.add(ambientLight);
 
-const keyLight = new THREE.DirectionalLight(0xffffff, 1.25);
-keyLight.position.set(4, 9, 6);
-scene.add(keyLight);
+const dirLight = new THREE.DirectionalLight(0xffffff, 1.1);
+dirLight.position.set(4, 6, 5);
+scene.add(dirLight);
 
-// 3. Build Single MPU Plate Object
-const plateGroup = new THREE.Group();
-plateGroup.rotation.order = 'YXZ';
+const gridHelper = new THREE.GridHelper(8, 16, 0x334155, 0x1e293b);
+gridHelper.position.y = -1.2;
+scene.add(gridHelper);
 
-const pcbMat = new THREE.MeshStandardMaterial({
-  color: 0x1e3a8a,
-  roughness: 0.45,
-  metalness: 0.15,
+const axesHelper = new THREE.AxesHelper(1.5);
+scene.add(axesHelper);
+
+// --- 3D Hand Model ---
+const modelGroup = new THREE.Group();
+scene.add(modelGroup);
+
+const palmMat = new THREE.MeshStandardMaterial({
+  color: 0x1e293b,
+  roughness: 0.42,
+  metalness: 0.35,
 });
-
-const frontBarMat = new THREE.MeshStandardMaterial({
+const fingerMat = new THREE.MeshStandardMaterial({
   color: 0x38bdf8,
+  roughness: 0.32,
+  metalness: 0.25,
+});
+const jointMat = new THREE.MeshStandardMaterial({
+  color: 0x94a3b8,
   roughness: 0.3,
+  metalness: 0.5,
 });
 
-const chipMat = new THREE.MeshStandardMaterial({
-  color: 0x334155,
-  roughness: 0.5,
-  metalness: 0.3,
+// Trapezoid palm body (wider at knuckles -Z, narrower at wrist +Z)
+const palmShape = new THREE.Shape();
+palmShape.moveTo(-0.46, -0.68); // wrist-left (+Z after rotation)
+palmShape.lineTo(0.46, -0.68);  // wrist-right
+palmShape.lineTo(0.68, 0.56);   // knuckle-right (-Z after rotation)
+palmShape.lineTo(-0.68, 0.56);  // knuckle-left
+palmShape.closePath();
+
+const palmGeo = new THREE.ExtrudeGeometry(palmShape, {
+  depth: 0.16,
+  bevelEnabled: true,
+  bevelThickness: 0.04,
+  bevelSize: 0.04,
+  bevelSegments: 3,
+});
+palmGeo.rotateX(-Math.PI / 2);
+palmGeo.translate(0, -0.08, 0.12);
+
+const palm = new THREE.Mesh(palmGeo, palmMat);
+modelGroup.add(palm);
+
+// Helper to build a 2-segment finger with a knuckle joint
+function addFinger({
+  x,
+  y = 0,
+  z,
+  yaw = 0,
+  pitch = -0.12,
+  proxLen = 0.58,
+  distLen = 0.46,
+  radius = 0.105,
+}) {
+  const fingerRoot = new THREE.Group();
+  fingerRoot.position.set(x, y, z);
+  fingerRoot.rotation.y = yaw;
+  fingerRoot.rotation.x = pitch;
+
+  const knuckle = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.08, 16, 16), jointMat);
+  fingerRoot.add(knuckle);
+
+  const proxGeo = new THREE.CapsuleGeometry(radius, proxLen - radius * 2, 8, 16);
+  proxGeo.rotateX(Math.PI / 2);
+  const proxMesh = new THREE.Mesh(proxGeo, fingerMat);
+  proxMesh.position.set(0, 0, -proxLen * 0.5);
+  fingerRoot.add(proxMesh);
+
+  const midJoint = new THREE.Group();
+  midJoint.position.set(0, 0, -proxLen);
+  midJoint.rotation.x = -0.18;
+  fingerRoot.add(midJoint);
+
+  const pipSphere = new THREE.Mesh(new THREE.SphereGeometry(radius * 0.98, 14, 14), jointMat);
+  midJoint.add(pipSphere);
+
+  const distGeo = new THREE.CapsuleGeometry(radius * 0.9, distLen - radius * 1.8, 8, 16);
+  distGeo.rotateX(Math.PI / 2);
+  const distMesh = new THREE.Mesh(distGeo, fingerMat);
+  distMesh.position.set(0, 0, -distLen * 0.5);
+  midJoint.add(distMesh);
+
+  modelGroup.add(fingerRoot);
+}
+
+// Thumb
+addFinger({
+  x: -0.72,
+  y: -0.02,
+  z: 0.35,
+  yaw: 0.65,
+  pitch: -0.15,
+  proxLen: 0.46,
+  distLen: 0.36,
+  radius: 0.115,
 });
 
-const plateMesh = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.18, 3.2), pcbMat);
-plateGroup.add(plateMesh);
+// Index finger
+addFinger({
+  x: -0.46,
+  y: 0.01,
+  z: -0.48,
+  yaw: 0.08,
+  pitch: -0.08,
+  proxLen: 0.62,
+  distLen: 0.48,
+  radius: 0.105,
+});
 
-const frontBar = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.22, 0.25), frontBarMat);
-frontBar.position.set(0, 0.02, -1.475);
-plateGroup.add(frontBar);
+// Middle finger
+addFinger({
+  x: -0.15,
+  y: 0.02,
+  z: -0.48,
+  yaw: 0.01,
+  pitch: -0.06,
+  proxLen: 0.7,
+  distLen: 0.52,
+  radius: 0.11,
+});
 
-const sensorChip = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.14, 0.75), chipMat);
-sensorChip.position.set(0, 0.16, 0);
-plateGroup.add(sensorChip);
+// Ring finger
+addFinger({
+  x: 0.16,
+  y: 0.01,
+  z: -0.48,
+  yaw: -0.05,
+  pitch: -0.1,
+  proxLen: 0.64,
+  distLen: 0.48,
+  radius: 0.105,
+});
 
-scene.add(plateGroup);
+// Pinky finger
+addFinger({
+  x: 0.46,
+  y: -0.01,
+  z: -0.45,
+  yaw: -0.14,
+  pitch: -0.16,
+  proxLen: 0.48,
+  distLen: 0.38,
+  radius: 0.09,
+});
 
-// 4. Orientation & Drift Calibration State (in degrees)
+// --- Orientation & Calibration State ---
 let rawRoll = 0;
 let rawPitch = 0;
 let rawYaw = 0;
@@ -84,314 +216,361 @@ let offsetRoll = 0;
 let offsetPitch = 0;
 let offsetYaw = 0;
 
-let displayRoll = 0;
-let displayPitch = 0;
-let displayYaw = 0;
-
-let rawTimeSec = null;
-let driftRateRoll = 0;
-let driftRatePitch = 0;
-let driftRateYaw = 0;
-let driftAnchorTimeSec = 0;
-
-let isCalibrating = false;
-let calSamples = [];
-const CAL_DURATION_SEC = 1.5;
+let manualRoll = 0;
+let manualPitch = 0;
+let manualYaw = 0;
 
 let serialConnected = false;
+let serialPort = null;
+let serialReader = null;
+let serialKeepReading = false;
 
-function wrapAngle(deg) {
-  return (((deg + 180) % 360) + 360) % 360 - 180;
+let ws = null;
+let wsConnected = false;
+
+const degToRad = (deg) => (deg * Math.PI) / 180;
+
+function hasLiveSensor() {
+  return serialConnected || wsConnected;
 }
 
-function setStatus(text, type = '') {
-  statusEl.textContent = text;
-  statusEl.className = `status ${type}`.trim();
-}
-
-function updateHud() {
-  rollEl.textContent = `${displayRoll.toFixed(1)}°`;
-  pitchEl.textContent = `${displayPitch.toFixed(1)}°`;
-  yawEl.textContent = `${displayYaw.toFixed(1)}°`;
-  rollSlider.value = displayRoll.toFixed(1);
+function updateReadouts(rollDeg, pitchDeg, yawDeg) {
+  if (rollValEl) rollValEl.textContent = `${rollDeg.toFixed(1)}°`;
+  if (pitchValEl) pitchValEl.textContent = `${pitchDeg.toFixed(1)}°`;
+  if (yawValEl) yawValEl.textContent = `${yawDeg.toFixed(1)}°`;
 }
 
 function applyOrientation() {
-  const degToRad = Math.PI / 180;
-  plateGroup.rotation.y = displayYaw * degToRad;
-  plateGroup.rotation.x = displayRoll * degToRad;
-  plateGroup.rotation.z = -displayPitch * degToRad;
-}
+  let displayRoll;
+  let displayPitch;
+  let displayYaw;
 
-function updateDisplayFromSerial() {
-  const elapsedSec = rawTimeSec === null ? 0 : Math.max(0, rawTimeSec - driftAnchorTimeSec);
-  const driftedRoll = rawRoll - driftRateRoll * elapsedSec;
-  const driftedPitch = rawPitch - driftRatePitch * elapsedSec;
-  const driftedYaw = rawYaw - driftRateYaw * elapsedSec;
-
-  displayRoll = wrapAngle(driftedRoll - offsetRoll);
-  displayPitch = wrapAngle(driftedPitch - offsetPitch);
-  displayYaw = wrapAngle(driftedYaw - offsetYaw);
-  updateHud();
-}
-
-function finishDriftCalibration() {
-  isCalibrating = false;
-  calibrateBtn.disabled = false;
-  calibrateBtn.textContent = 'Calibrate';
-
-  if (calSamples.length >= 4) {
-    const mid = Math.floor(calSamples.length / 2);
-    const firstHalf = calSamples.slice(0, mid);
-    const secondHalf = calSamples.slice(mid);
-
-    const avgT1 = firstHalf.reduce((s, x) => s + x.t, 0) / firstHalf.length;
-    const avgT2 = secondHalf.reduce((s, x) => s + x.t, 0) / secondHalf.length;
-    const dt = avgT2 - avgT1;
-
-    const avgY1 = firstHalf.reduce((s, x) => s + x.y, 0) / firstHalf.length;
-    const avgY2 = secondHalf.reduce((s, x) => s + x.y, 0) / secondHalf.length;
-
-    const avgR1 = firstHalf.reduce((s, x) => s + x.r, 0) / firstHalf.length;
-    const avgR2 = secondHalf.reduce((s, x) => s + x.r, 0) / secondHalf.length;
-
-    const avgP1 = firstHalf.reduce((s, x) => s + x.p, 0) / firstHalf.length;
-    const avgP2 = secondHalf.reduce((s, x) => s + x.p, 0) / secondHalf.length;
-
-    if (dt > 0.2) {
-      driftRateRoll = (avgR2 - avgR1) / dt;
-      driftRatePitch = (avgP2 - avgP1) / dt;
-      driftRateYaw = (avgY2 - avgY1) / dt;
-    }
-
-    const last = calSamples[calSamples.length - 1];
-    driftAnchorTimeSec = last.t;
-    offsetRoll = last.r;
-    offsetPitch = last.p;
-    offsetYaw = last.y;
-    updateDisplayFromSerial();
-    setStatus('Calibrated — drift compensated & zeroed', 'connected');
+  if (hasLiveSensor()) {
+    displayRoll = rawRoll - offsetRoll + manualRoll;
+    displayPitch = rawPitch - offsetPitch + manualPitch;
+    displayYaw = rawYaw - offsetYaw + manualYaw;
   } else {
-    setStatus('Connected — live IMU streaming', 'connected');
+    displayRoll = manualRoll;
+    displayPitch = manualPitch;
+    displayYaw = manualYaw;
   }
 
-  calSamples = [];
+  modelGroup.rotation.order = 'YXZ';
+  modelGroup.rotation.y = degToRad(displayYaw);
+  modelGroup.rotation.x = degToRad(displayRoll);
+  modelGroup.rotation.z = degToRad(-displayPitch);
+
+  updateReadouts(displayRoll, displayPitch, displayYaw);
 }
 
-// 5. Web Serial Connection
-let activePort = null;
-let activeReader = null;
-let readLoopPromise = null;
+function parseIncomingSample(line) {
+  const trimmed = line.trim();
+  if (!trimmed) return;
 
+  // Support JSON {"roll":..., "pitch":..., "yaw":...}
+  if (trimmed.startsWith('{')) {
+    try {
+      const data = JSON.parse(trimmed);
+      if (typeof data.roll === 'number' && Number.isFinite(data.roll)) rawRoll = data.roll;
+      if (typeof data.pitch === 'number' && Number.isFinite(data.pitch)) rawPitch = data.pitch;
+      if (typeof data.yaw === 'number' && Number.isFinite(data.yaw)) rawYaw = data.yaw;
+      applyOrientation();
+    } catch {
+      // Ignore partial/non-JSON lines
+    }
+    return;
+  }
+
+  // Support CSV, whitespace-separated, or labeled numbers (e.g. "1.2,-0.5,10.0" or "R:1.2 P:-0.5 Y:10.0")
+  const matches = trimmed.match(/[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?/g);
+  if (matches && matches.length >= 2) {
+    const nums = matches.slice(0, 3).map(Number);
+    if (nums.every(Number.isFinite)) {
+      rawRoll = nums[0];
+      rawPitch = nums[1];
+      rawYaw = nums[2] ?? 0;
+      applyOrientation();
+    }
+  }
+}
+
+// --- Web Serial Handling ---
 async function disconnectSerial() {
-  serialConnected = false;
-  isCalibrating = false;
-  calSamples = [];
-  calibrateBtn.disabled = false;
-  calibrateBtn.textContent = 'Calibrate';
+  serialKeepReading = false;
+  try {
+    if (serialReader) {
+      await serialReader.cancel();
+      serialReader.releaseLock();
+      serialReader = null;
+    }
+  } catch {
+    // Ignore close errors
+  }
 
-  if (activeReader) {
-    try {
-      await activeReader.cancel();
-    } catch (_) {}
-    activeReader = null;
+  try {
+    if (serialPort) {
+      await serialPort.close();
+      serialPort = null;
+    }
+  } catch {
+    // Ignore close errors
   }
-  if (readLoopPromise) {
-    try {
-      await readLoopPromise;
-    } catch (_) {}
-    readLoopPromise = null;
-  }
-  if (activePort) {
-    try {
-      await activePort.close();
-    } catch (_) {}
-    activePort = null;
-  }
-  connectBtn.textContent = 'Connect Serial';
-  setStatus('Disconnected (manual drag active)');
+
+  serialConnected = false;
+  if (connectBtn) connectBtn.textContent = 'Connect Serial';
+  setMainStatus(
+    wsConnected ? 'Connected via Wi-Fi WebSocket' : 'Disconnected (manual drag active)',
+    wsConnected ? 'connected' : ''
+  );
 }
 
-async function readSerialLoop(port) {
-  const textDecoder = new TextDecoderStream();
-  const pipeDone = port.readable.pipeTo(textDecoder.writable).catch(() => {});
-  const reader = textDecoder.readable.getReader();
-  activeReader = reader;
-
+async function readSerialLoop() {
+  const decoder = new TextDecoder();
   let buffer = '';
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += value;
 
-      const lines = buffer.split('\n');
-      buffer = lines.pop();
-
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith('RPY:')) continue;
-
-        const parts = trimmed.slice(4).split(',');
-        if (parts.length !== 3) continue;
-
-        const r = parseFloat(parts[0]);
-        const p = parseFloat(parts[1]);
-        const y = parseFloat(parts[2]);
-
-        if (!Number.isNaN(r) && !Number.isNaN(p) && !Number.isNaN(y)) {
-          const nowSec = performance.now() / 1000;
-          rawTimeSec = nowSec;
-          rawRoll = r;
-          rawPitch = p;
-          rawYaw = y;
-
-          if (isCalibrating) {
-            calSamples.push({ t: nowSec, r, p, y });
-            if (nowSec - calSamples[0].t >= CAL_DURATION_SEC) {
-              finishDriftCalibration();
-            }
-          } else {
-            updateDisplayFromSerial();
+  while (serialPort && serialPort.readable && serialKeepReading) {
+    serialReader = serialPort.readable.getReader();
+    try {
+      while (serialKeepReading) {
+        const { value, done } = await serialReader.read();
+        if (done) break;
+        if (value) {
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split(/\r?\n/);
+          buffer = lines.pop() ?? '';
+          for (const line of lines) {
+            parseIncomingSample(line);
           }
         }
       }
-    }
-  } catch (err) {
-    if (serialConnected) {
-      setStatus(`Serial error: ${err.message}`, 'error');
-    }
-  } finally {
-    reader.releaseLock();
-    await pipeDone;
-    if (serialConnected) {
-      await disconnectSerial();
+    } catch (err) {
+      if (serialKeepReading) {
+        setMainStatus(`Serial read error: ${err.message}`, 'error');
+      }
+    } finally {
+      try {
+        serialReader.releaseLock();
+      } catch {
+        // Ignore unlock errors
+      }
+      serialReader = null;
     }
   }
 }
 
-connectBtn.addEventListener('click', async () => {
+connectBtn?.addEventListener('click', async () => {
   if (serialConnected) {
     await disconnectSerial();
     return;
   }
 
   if (!('serial' in navigator)) {
-    setStatus('Web Serial unsupported here. Use Chrome or Edge.', 'error');
+    setMainStatus('Web Serial not supported in this browser', 'error');
     return;
   }
 
   try {
-    const port = await navigator.serial.requestPort();
-    await port.open({ baudRate: 115200 });
-    activePort = port;
+    serialPort = await navigator.serial.requestPort();
+    await serialPort.open({ baudRate: 115200 });
     serialConnected = true;
-    rawTimeSec = null;
-    driftRateRoll = 0;
-    driftRatePitch = 0;
-    driftRateYaw = 0;
-    driftAnchorTimeSec = 0;
-    connectBtn.textContent = 'Disconnect';
-    setStatus('Connected — live IMU streaming', 'connected');
-    readLoopPromise = readSerialLoop(port);
+    serialKeepReading = true;
+    connectBtn.textContent = 'Disconnect Serial';
+    setMainStatus('Connected via USB Serial', 'connected');
+    readSerialLoop();
   } catch (err) {
-    setStatus(`Connection failed: ${err.message}`, 'error');
+    serialConnected = false;
+    setMainStatus(`Serial connection cancelled/failed: ${err.message}`, 'error');
   }
 });
 
-zeroBtn.addEventListener('click', () => {
-  const nowSec = rawTimeSec ?? performance.now() / 1000;
-  const elapsedSec = Math.max(0, nowSec - driftAnchorTimeSec);
-  offsetRoll = rawRoll - driftRateRoll * elapsedSec;
-  offsetPitch = rawPitch - driftRatePitch * elapsedSec;
-  offsetYaw = rawYaw - driftRateYaw * elapsedSec;
-  updateDisplayFromSerial();
-});
+// --- WebSocket Handling ---
+function disconnectWebSocket() {
+  wsConnected = false;
+  const currentWs = ws;
+  ws = null;
 
-calibrateBtn.addEventListener('click', () => {
-  if (!serialConnected || isCalibrating) return;
-  isCalibrating = true;
-  calSamples = [];
-  calibrateBtn.disabled = true;
-  calibrateBtn.textContent = 'Calibrating...';
-  setStatus('Hold sensor still for 1.5s...', 'connected');
-});
+  if (currentWs) {
+    currentWs.onopen = null;
+    currentWs.onmessage = null;
+    currentWs.onerror = null;
+    currentWs.onclose = null;
 
-// 6. Manual Pointer Drag (when disconnected)
-let isDragging = false;
-let lastX = 0;
-let lastY = 0;
-const sensitivity = 0.35;
-
-container.addEventListener('pointerdown', (event) => {
-  if (serialConnected) return;
-  isDragging = true;
-  lastX = event.clientX;
-  lastY = event.clientY;
-  container.setPointerCapture(event.pointerId);
-});
-
-container.addEventListener('pointermove', (event) => {
-  if (!isDragging || serialConnected) return;
-
-  const dx = event.clientX - lastX;
-  const dy = event.clientY - lastY;
-  lastX = event.clientX;
-  lastY = event.clientY;
-
-  if (event.shiftKey) {
-    displayRoll = wrapAngle(displayRoll + dx * sensitivity);
-  } else {
-    displayYaw = wrapAngle(displayYaw + dx * sensitivity);
-    displayPitch = wrapAngle(displayPitch + dy * sensitivity);
+    if (
+      currentWs.readyState === WebSocket.OPEN ||
+      currentWs.readyState === WebSocket.CONNECTING
+    ) {
+      try {
+        currentWs.close(1000, 'Client disconnected');
+      } catch {
+        // Ignore close errors
+      }
+    }
   }
 
-  updateHud();
-});
-
-function stopDragging(event) {
-  if (!isDragging) return;
-  isDragging = false;
-  if (event && container.hasPointerCapture(event.pointerId)) {
-    container.releasePointerCapture(event.pointerId);
+  if (connectWsBtn) {
+    connectWsBtn.disabled = false;
+    connectWsBtn.textContent = 'Connect Wi-Fi';
+  }
+  setWsStatus('Disconnected');
+  if (!serialConnected) {
+    setMainStatus('Disconnected (manual drag active)');
   }
 }
 
-container.addEventListener('pointerup', stopDragging);
-container.addEventListener('pointercancel', stopDragging);
+connectWsBtn?.addEventListener('click', () => {
+  if (
+    ws &&
+    (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)
+  ) {
+    connectWsBtn.disabled = true;
+    disconnectWebSocket();
+    return;
+  }
 
-rollSlider.addEventListener('input', () => {
-  if (serialConnected) return;
-  displayRoll = parseFloat(rollSlider.value);
-  updateHud();
-});
+  const url = (wsUrlInput?.value || 'ws://192.168.4.1/ws').trim();
+  if (!url) {
+    setWsStatus('Enter a valid WebSocket URL', 'error');
+    return;
+  }
 
-resetBtn.addEventListener('click', () => {
-  if (serialConnected) {
-    const nowSec = rawTimeSec ?? performance.now() / 1000;
-    const elapsedSec = Math.max(0, nowSec - driftAnchorTimeSec);
-    offsetRoll = rawRoll - driftRateRoll * elapsedSec;
-    offsetPitch = rawPitch - driftRatePitch * elapsedSec;
-    offsetYaw = rawYaw - driftRateYaw * elapsedSec;
-    updateDisplayFromSerial();
-  } else {
-    displayRoll = 0;
-    displayPitch = 0;
-    displayYaw = 0;
-    updateHud();
+  setWsStatus(`Connecting to ${url}...`, 'connecting');
+  connectWsBtn.disabled = false;
+  connectWsBtn.textContent = 'Disconnect';
+
+  try {
+    const socket = new WebSocket(url);
+    ws = socket;
+
+    socket.onopen = () => {
+      if (ws !== socket) return;
+      console.log('WS OPEN');
+      wsConnected = true;
+      connectWsBtn.disabled = false;
+      connectWsBtn.textContent = 'Disconnect';
+      setWsStatus(`Connected (${url})`, 'connected');
+      setMainStatus('Connected via Wi-Fi WebSocket', 'connected');
+    };
+
+    socket.onmessage = (event) => {
+      if (ws !== socket) return;
+      console.log('WS RX:', event.data);
+      if (typeof event.data === 'string') {
+        parseIncomingSample(event.data);
+      }
+    };
+
+    socket.onerror = () => {
+      if (ws !== socket) return;
+      setWsStatus('WebSocket error', 'error');
+    };
+
+    socket.onclose = () => {
+      if (ws !== socket) return;
+      const wasConnected = wsConnected;
+      wsConnected = false;
+      ws = null;
+      connectWsBtn.disabled = false;
+      connectWsBtn.textContent = 'Connect Wi-Fi';
+      setWsStatus(wasConnected ? 'Disconnected' : 'Connection failed', wasConnected ? '' : 'error');
+      if (!serialConnected) {
+        setMainStatus('Disconnected (manual drag active)');
+      }
+    };
+  } catch (err) {
+    ws = null;
+    wsConnected = false;
+    setWsStatus(`Invalid URL: ${err.message}`, 'error');
+    connectWsBtn.disabled = false;
+    connectWsBtn.textContent = 'Connect Wi-Fi';
   }
 });
 
-// 7. Render & Resize Loop
+// --- Calibrate & Reset Controls ---
+calibrateBtn?.addEventListener('click', () => {
+  offsetRoll = rawRoll;
+  offsetPitch = rawPitch;
+  offsetYaw = rawYaw;
+  manualRoll = 0;
+  manualPitch = 0;
+  manualYaw = 0;
+  if (rollSlider) rollSlider.value = '0';
+  applyOrientation();
+  setMainStatus(
+    hasLiveSensor()
+      ? 'Calibrated zero offset on live stream'
+      : 'Zeroed orientation (no live sensor stream active)',
+    hasLiveSensor() ? 'connected' : ''
+  );
+});
+
+rollSlider?.addEventListener('input', (e) => {
+  manualRoll = Number(e.target.value) || 0;
+  applyOrientation();
+});
+
+resetBtn?.addEventListener('click', () => {
+  offsetRoll = rawRoll;
+  offsetPitch = rawPitch;
+  offsetYaw = rawYaw;
+  manualRoll = 0;
+  manualPitch = 0;
+  manualYaw = 0;
+  if (rollSlider) rollSlider.value = '0';
+  applyOrientation();
+});
+
+// --- Pointer Drag Control When Disconnected ---
+let isDragging = false;
+let prevX = 0;
+let prevY = 0;
+
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  if (hasLiveSensor()) return;
+  isDragging = true;
+  prevX = e.clientX;
+  prevY = e.clientY;
+  renderer.domElement.setPointerCapture(e.pointerId);
+});
+
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (!isDragging || hasLiveSensor()) return;
+  const dx = e.clientX - prevX;
+  const dy = e.clientY - prevY;
+  prevX = e.clientX;
+  prevY = e.clientY;
+
+  if (e.shiftKey) {
+    manualRoll += dx * 0.5;
+    if (rollSlider) {
+      rollSlider.value = String(Math.max(-180, Math.min(180, manualRoll)));
+    }
+  } else {
+    manualYaw += dx * 0.5;
+    manualPitch += dy * 0.5;
+  }
+  applyOrientation();
+});
+
+renderer.domElement.addEventListener('pointerup', (e) => {
+  isDragging = false;
+  if (renderer.domElement.hasPointerCapture(e.pointerId)) {
+    renderer.domElement.releasePointerCapture(e.pointerId);
+  }
+});
+
+// --- Resize & Animation Loop ---
+window.addEventListener('resize', () => {
+  const w = canvasContainer ? canvasContainer.clientWidth || window.innerWidth : window.innerWidth;
+  const h = canvasContainer ? canvasContainer.clientHeight || window.innerHeight : window.innerHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+});
+
+applyOrientation();
+
 function animate() {
   requestAnimationFrame(animate);
-  applyOrientation();
   renderer.render(scene, camera);
 }
 animate();
-
-window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
-});

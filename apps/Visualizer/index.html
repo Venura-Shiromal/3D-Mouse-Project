@@ -3,15 +3,17 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MPU Plate Visualizer — Live Serial</title>
+  <title>MPU Plate Visualizer — Live Serial & Wi-Fi</title>
   <link rel="stylesheet" href="./style.css" />
   <script type="importmap">
     {
       "imports": {
-        "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js"
+        "three": "./model/three.module.js"
       }
     }
   </script>
+  <link rel="icon" href="data:," />
+  
 </head>
 <body>
   <main id="canvas-container"></main>
@@ -20,10 +22,18 @@
     <h1>MPU Plate Visualizer</h1>
     <p id="status" class="status">Disconnected (manual drag active)</p>
 
-<div class="btn-row">
-      <button id="connect-btn" type="button">Connect Serial</button>
-      <button id="zero-btn" type="button" class="secondary">Zero</button>
-      <button id="calibrate-btn" type="button" class="secondary">Calibrate</button>
+    <div class="controls-section">
+      <div class="btn-row">
+        <button id="connectBtn" type="button">Connect Serial</button>
+        <button id="calibrateBtn" type="button" class="secondary">Calibrate</button>
+      </div>
+
+      <div class="wifi-box">
+        <label for="wsUrlInput" class="wifi-label">Wi-Fi WebSocket</label>
+        <input id="wsUrlInput" type="text" value="ws://192.168.4.1/ws" />
+        <button id="connectWsBtn" type="button">Connect Wi-Fi</button>
+        <div id="wsStatus" class="status">Disconnected</div>
+      </div>
     </div>
 
     <div class="readouts">

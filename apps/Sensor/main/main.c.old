@@ -1,0 +1,389 @@
+/*
+    $env:IDF_TARGET="esp32s3"
+*/
+
+#include <stdio.h>
+#include <string.h>
+#include <math.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/event_groups.h"
+#include "esp_system.h"
+#include "esp_wifi.h"
+#include "esp_event.h"
+#include "esp_log.h"
+#include "esp_netif.h"
+#include "nvs_flash.h"
+#include "esp_http_server.h"
+#include "driver/i2c_master.h"
+
+// -------- Wi-Fi Credentials --------
+#define WIFI_SSID            "MPU-6500"
+#define WIFI_PASS            "esp32s3"
+#define WIFI_CONNECTED_BIT   BIT0
+#define WIFI_FAIL_BIT        BIT1
+#define WIFI_MAX_RETRY       10
+
+// -------- I2C & MPU-6500 Config --------
+#define I2C_SCL_IO           GPIO_NUM_4
+#define I2C_SDA_IO           GPIO_NUM_5
+#define I2C_FREQ_HZ          100000
+#define MPU6500_ADDR         0x68
+
+#define REG_PWR_MGMT_1       0x6B
+#define REG_SMPLRT_DIV       0x19
+#define REG_CONFIG           0x1A
+#define REG_GYRO_CONFIG      0x1B
+#define REG_ACCEL_CONFIG     0x1C
+#define REG_ACCEL_XOUT_H     0x3B
+#define REG_WHO_AM_I         0x75
+
+#define RAD_TO_DEG           57.2957795f
+#define GZ_DEADBAND_DPS      0.60f
+#define CAL_SAMPLES          800
+#define LOOP_PERIOD_MS       20
+
+static const char *TAG = "GLOVE_IMU";
+
+static EventGroupHandle_t s_wifi_event_group;
+static int s_retry_num = 0;
+static char s_ip_str[16] = "0.0.0.0";
+
+static httpd_handle_t s_ws_server = NULL;
+static int s_ws_client_fd = -1;
+
+// -------- Wi-Fi Event & Init --------
+static void wifi_event_handler(void *arg, esp_event_base_t event_base,
+                               int32_t event_id, void *event_data)
+{
+    if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_START) {
+        esp_wifi_connect();
+    } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
+        if (s_retry_num < WIFI_MAX_RETRY) {
+            esp_wifi_connect();
+            s_retry_num++;
+            ESP_LOGW(TAG, "Retrying Wi-Fi connection (%d/%d)...", s_retry_num, WIFI_MAX_RETRY);
+        } else {
+            xEventGroupSetBits(s_wifi_event_group, WIFI_FAIL_BIT);
+        }
+    } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
+        ip_event_got_ip_t *event = (ip_event_got_ip_t *)event_data;
+        snprintf(s_ip_str, sizeof(s_ip_str), IPSTR, IP2STR(&event->ip_info.ip));
+        s_retry_num = 0;
+        ESP_LOGI(TAG, "Wi-Fi connected! IP: %s (ws://%s/ws)", s_ip_str, s_ip_str);
+        xEventGroupSetBits(s_wifi_event_group, WIFI_CONNECTED_BIT);
+    }
+}
+
+static void wifi_init_sta(void)
+{
+    s_wifi_event_group = xEventGroupCreate();
+
+    ESP_ERROR_CHECK(esp_netif_init());
+    ESP_ERROR_CHECK(esp_event_loop_create_default());
+    esp_netif_create_default_wifi_sta();
+
+    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(esp_wifi_init(&cfg));
+
+    esp_event_handler_instance_t instance_any_id;
+    esp_event_handler_instance_t instance_got_ip;
+    ESP_ERROR_CHECK(esp_event_handler_instance_register(WIFI_EVENT,
+                                                        ESP_EVENT_ANY_ID,
+                                                        &wifi_event_handler,
+                                                        NULL,
+                                                        &instance_any_id));
+    ESP_ERROR_CHECK(esp_event_handler_instance_register(IP_EVENT,
+                                                        IP_EVENT_STA_GOT_IP,
+                                                        &wifi_event_handler,
+                                                        NULL,
+                                                        &instance_got_ip));
+
+    wifi_config_t wifi_config = {
+        .sta = {
+            .ssid = WIFI_SSID,
+            .password = WIFI_PASS,
+            .threshold.authmode = WIFI_AUTH_WPA2_PSK,
+        },
+    };
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));
+    ESP_ERROR_CHECK(esp_wifi_start());
+
+    EventBits_t bits = xEventGroupWaitBits(s_wifi_event_group,
+                                           WIFI_CONNECTED_BIT | WIFI_FAIL_BIT,
+                                           pdFALSE,
+                                           pdFALSE,
+                                           pdMS_TO_TICKS(15000));
+
+    if (bits & WIFI_CONNECTED_BIT) {
+        ESP_LOGI(TAG, "Connected to SSID: %s", WIFI_SSID);
+    } else {
+        ESP_LOGW(TAG, "Wi-Fi not connected yet; USB Serial still runs normally.");
+    }
+}
+
+// -------- WebSocket Server --------
+static esp_err_t ws_handler(httpd_req_t *req)
+{
+    if (req->method == HTTP_GET) {
+        s_ws_client_fd = httpd_req_to_sockfd(req);
+        ESP_LOGI(TAG, "WebSocket client connected (fd=%d)", s_ws_client_fd);
+        return ESP_OK;
+    }
+
+    httpd_ws_frame_t ws_pkt;
+    memset(&ws_pkt, 0, sizeof(httpd_ws_frame_t));
+    ws_pkt.type = HTTPD_WS_TYPE_TEXT;
+
+    esp_err_t ret = httpd_ws_recv_frame(req, &ws_pkt, 0);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+
+    if (ws_pkt.len > 0) {
+        uint8_t *buf = malloc(ws_pkt.len + 1);
+        if (!buf) {
+            return ESP_ERR_NO_MEM;
+        }
+        ws_pkt.payload = buf;
+        ret = httpd_ws_recv_frame(req, &ws_pkt, ws_pkt.len);
+        free(buf);
+        if (ret != ESP_OK) {
+            return ret;
+        }
+    }
+    return ESP_OK;
+}
+
+static void ws_close_cb(httpd_handle_t hd, int sockfd)
+{
+    (void)hd;
+    if (sockfd == s_ws_client_fd) {
+        s_ws_client_fd = -1;
+        ESP_LOGI(TAG, "WebSocket client disconnected");
+    }
+    close(sockfd);
+}
+
+static void start_ws_server(void)
+{
+    httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+    config.close_fn = ws_close_cb;
+
+    if (httpd_start(&s_ws_server, &config) == ESP_OK) {
+        httpd_uri_t ws_uri = {
+            .uri = "/ws",
+            .method = HTTP_GET,
+            .handler = ws_handler,
+            .user_ctx = NULL,
+            .is_websocket = true
+        };
+        httpd_register_uri_handler(s_ws_server, &ws_uri);
+        ESP_LOGI(TAG, "WebSocket server listening on /ws");
+    } else {
+        ESP_LOGE(TAG, "Failed to start HTTP/WebSocket server");
+    }
+}
+
+static void send_rpy_ws(const char *line)
+{
+    if (!s_ws_server || s_ws_client_fd < 0) {
+        return;
+    }
+
+    httpd_ws_frame_t pkt = {
+        .payload = (uint8_t *)line,
+        .len = strlen(line),
+        .type = HTTPD_WS_TYPE_TEXT,
+        .final = true
+    };
+
+    esp_err_t err = httpd_ws_send_frame_async(s_ws_server, s_ws_client_fd, &pkt);
+    if (err != ESP_OK) {
+        s_ws_client_fd = -1;
+    }
+}
+
+// -------- MPU-6500 I2C Helpers --------
+static esp_err_t mpu_write_reg(i2c_master_dev_handle_t dev, uint8_t reg, uint8_t val)
+{
+    uint8_t data[2] = {reg, val};
+    return i2c_master_transmit(dev, data, sizeof(data), pdMS_TO_TICKS(100));
+}
+
+static esp_err_t mpu_read_regs(i2c_master_dev_handle_t dev, uint8_t start_reg, uint8_t *buf, size_t len)
+{
+    return i2c_master_transmit_receive(dev, &start_reg, 1, buf, len, pdMS_TO_TICKS(100));
+}
+
+static esp_err_t mpu6500_init(i2c_master_dev_handle_t dev)
+{
+    uint8_t who_am_i = 0;
+    ESP_ERROR_CHECK(mpu_read_regs(dev, REG_WHO_AM_I, &who_am_i, 1));
+    ESP_LOGI(TAG, "MPU-6500 WHO_AM_I = 0x%02X", who_am_i);
+
+    // Wake up device, auto-select best clock source
+    ESP_ERROR_CHECK(mpu_write_reg(dev, REG_PWR_MGMT_1, 0x01));
+    vTaskDelay(pdMS_TO_TICKS(50));
+
+    // ~50 Hz sample rate (1kHz / (1 + 19) = 50Hz) and DLPF enabled
+    ESP_ERROR_CHECK(mpu_write_reg(dev, REG_SMPLRT_DIV, 19));
+    ESP_ERROR_CHECK(mpu_write_reg(dev, REG_CONFIG, 0x03));
+    // Gyro +/- 250 dps (131 LSB/(deg/s))
+    ESP_ERROR_CHECK(mpu_write_reg(dev, REG_GYRO_CONFIG, 0x00));
+    // Accel +/- 2g (16384 LSB/g)
+    ESP_ERROR_CHECK(mpu_write_reg(dev, REG_ACCEL_CONFIG, 0x00));
+
+    return ESP_OK;
+}
+
+static esp_err_t mpu6500_read_scaled(i2c_master_dev_handle_t dev,
+                                     float *ax_g, float *ay_g, float *az_g,
+                                     float *gx_dps, float *gy_dps, float *gz_dps)
+{
+    uint8_t raw[14];
+    esp_err_t err = mpu_read_regs(dev, REG_ACCEL_XOUT_H, raw, sizeof(raw));
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    int16_t ax = (int16_t)((raw[0] << 8) | raw[1]);
+    int16_t ay = (int16_t)((raw[2] << 8) | raw[3]);
+    int16_t az = (int16_t)((raw[4] << 8) | raw[5]);
+    // raw[6..7] is temperature
+    int16_t gx = (int16_t)((raw[8] << 8) | raw[9]);
+    int16_t gy = (int16_t)((raw[10] << 8) | raw[11]);
+    int16_t gz = (int16_t)((raw[12] << 8) | raw[13]);
+
+    *ax_g = (float)ax / 16384.0f;
+    *ay_g = (float)ay / 16384.0f;
+    *az_g = (float)az / 16384.0f;
+
+    *gx_dps = (float)gx / 131.0f;
+    *gy_dps = (float)gy / 131.0f;
+    *gz_dps = (float)gz / 131.0f;
+
+    return ESP_OK;
+}
+
+static float wrap_deg_180(float angle)
+{
+    while (angle > 180.0f) angle -= 360.0f;
+    while (angle < -180.0f) angle += 360.0f;
+    return angle;
+}
+
+// -------- Main IMU + Dual Transport Loop --------
+static void imu_stream_task(void *arg)
+{
+    i2c_master_dev_handle_t mpu_dev = (i2c_master_dev_handle_t)arg;
+
+    ESP_LOGI(TAG, "Hold sensor still for startup gyro bias calibration (%d samples)...", CAL_SAMPLES);
+    double sum_gx = 0.0, sum_gy = 0.0, sum_gz = 0.0;
+    int valid_cal = 0;
+
+    for (int i = 0; i < CAL_SAMPLES; i++) {
+        float ax, ay, az, gx, gy, gz;
+        if (mpu6500_read_scaled(mpu_dev, &ax, &ay, &az, &gx, &gy, &gz) == ESP_OK) {
+            sum_gx += gx;
+            sum_gy += gy;
+            sum_gz += gz;
+            valid_cal++;
+        }
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+
+    float bias_gx = (valid_cal > 0) ? (float)(sum_gx / valid_cal) : 0.0f;
+    float bias_gy = (valid_cal > 0) ? (float)(sum_gy / valid_cal) : 0.0f;
+    float bias_gz = (valid_cal > 0) ? (float)(sum_gz / valid_cal) : 0.0f;
+
+    ESP_LOGI(TAG, "Gyro bias ready: gx=%.3f gy=%.3f gz=%.3f", bias_gx, bias_gy, bias_gz);
+
+    float roll = 0.0f;
+    float pitch = 0.0f;
+    float yaw = 0.0f;
+    bool initialized = false;
+
+    TickType_t last_wake = xTaskGetTickCount();
+    const float alpha = 0.96f;
+
+    while (1) {
+        vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(LOOP_PERIOD_MS));
+
+        float ax, ay, az, gx, gy, gz;
+        if (mpu6500_read_scaled(mpu_dev, &ax, &ay, &az, &gx, &gy, &gz) != ESP_OK) {
+            continue;
+        }
+
+        gx -= bias_gx;
+        gy -= bias_gy;
+        gz -= bias_gz;
+
+        if (fabsf(gz) < GZ_DEADBAND_DPS) {
+            gz = 0.0f;
+        }
+
+        float dt = (float)LOOP_PERIOD_MS / 1000.0f;
+        float accel_roll = atan2f(ay, az) * RAD_TO_DEG;
+        float accel_pitch = atan2f(-ax, sqrtf(ay * ay + az * az)) * RAD_TO_DEG;
+
+        if (!initialized) {
+            roll = accel_roll;
+            pitch = accel_pitch;
+            yaw = 0.0f;
+            initialized = true;
+        } else {
+            roll = wrap_deg_180(alpha * (roll + gx * dt) + (1.0f - alpha) * accel_roll);
+            pitch = wrap_deg_180(alpha * (pitch + gy * dt) + (1.0f - alpha) * accel_pitch);
+            yaw = wrap_deg_180(yaw + gz * dt);
+        }
+
+        char line[64];
+        int len = snprintf(line, sizeof(line), "RPY:%.2f,%.2f,%.2f\n", roll, pitch, yaw);
+        if (len > 0 && len < (int)sizeof(line)) {
+            // 1. USB Serial output
+            printf("%s", line);
+            // 2. Wi-Fi WebSocket output
+            send_rpy_ws(line);
+        }
+    }
+}
+
+void app_main(void)
+{
+    esp_err_t ret = nvs_flash_init();
+    if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        ret = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(ret);
+
+    // Initialize Wi-Fi + WebSocket server
+    wifi_init_sta();
+    start_ws_server();
+
+    // Initialize I2C master on GPIO 4 (SCL) and GPIO 5 (SDA) at 100 kHz
+    i2c_master_bus_config_t bus_cfg = {
+        .i2c_port = I2C_NUM_0,
+        .sda_io_num = I2C_SDA_IO,
+        .scl_io_num = I2C_SCL_IO,
+        .clk_source = I2C_CLK_SRC_DEFAULT,
+        .glitch_ignore_cnt = 7,
+        .flags.enable_internal_pullup = true,
+    };
+    i2c_master_bus_handle_t bus_handle = NULL;
+    ESP_ERROR_CHECK(i2c_new_master_bus(&bus_cfg, &bus_handle));
+
+    i2c_device_config_t dev_cfg = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+        .device_address = MPU6500_ADDR,
+        .scl_speed_hz = I2C_FREQ_HZ,
+    };
+    i2c_master_dev_handle_t mpu_dev = NULL;
+    ESP_ERROR_CHECK(i2c_master_bus_add_device(bus_handle, &dev_cfg, &mpu_dev));
+
+    ESP_ERROR_CHECK(mpu6500_init(mpu_dev));
+
+    xTaskCreate(imu_stream_task, "imu_stream_task", 4096, mpu_dev, 5, NULL);
+}
