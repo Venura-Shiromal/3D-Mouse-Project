@@ -30,6 +30,7 @@
 
       <div class="wifi-box">
         <label for="wsUrlInput" class="wifi-label">Wi-Fi WebSocket</label>
+        <p class="wifi-help">Join the ESP32 access point first (MPU-6500-Test). This page must be served over HTTP, such as from localhost; the ESP32 only hosts the WebSocket.</p>
         <input id="wsUrlInput" type="text" value="ws://192.168.4.1/ws" />
         <button id="connectWsBtn" type="button">Connect Wi-Fi</button>
         <div id="wsStatus" class="status">Disconnected</div>

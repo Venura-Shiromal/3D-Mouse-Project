@@ -265,20 +265,31 @@ function applyOrientation() {
 
 function parseIncomingSample(line) {
   const trimmed = line.trim();
-  if (!trimmed) return;
+  if (!trimmed) return false;
 
   // Support JSON {"roll":..., "pitch":..., "yaw":...}
   if (trimmed.startsWith('{')) {
     try {
       const data = JSON.parse(trimmed);
-      if (typeof data.roll === 'number' && Number.isFinite(data.roll)) rawRoll = data.roll;
-      if (typeof data.pitch === 'number' && Number.isFinite(data.pitch)) rawPitch = data.pitch;
-      if (typeof data.yaw === 'number' && Number.isFinite(data.yaw)) rawYaw = data.yaw;
+      let updated = false;
+      if (typeof data.roll === 'number' && Number.isFinite(data.roll)) {
+        rawRoll = data.roll;
+        updated = true;
+      }
+      if (typeof data.pitch === 'number' && Number.isFinite(data.pitch)) {
+        rawPitch = data.pitch;
+        updated = true;
+      }
+      if (typeof data.yaw === 'number' && Number.isFinite(data.yaw)) {
+        rawYaw = data.yaw;
+        updated = true;
+      }
+      if (!updated) return false;
       applyOrientation();
+      return true;
     } catch {
-      // Ignore partial/non-JSON lines
+      return false;
     }
-    return;
   }
 
   // Support CSV, whitespace-separated, or labeled numbers (e.g. "1.2,-0.5,10.0" or "R:1.2 P:-0.5 Y:10.0")
@@ -290,8 +301,10 @@ function parseIncomingSample(line) {
       rawPitch = nums[1];
       rawYaw = nums[2] ?? 0;
       applyOrientation();
+      return true;
     }
   }
+  return false;
 }
 
 // --- Web Serial Handling ---
@@ -438,30 +451,57 @@ connectWsBtn?.addEventListener('click', () => {
   connectWsBtn.textContent = 'Disconnect';
 
   try {
-    const socket = new WebSocket(url);
+    const socketUrl = new URL(url);
+    if (socketUrl.protocol !== 'ws:' && socketUrl.protocol !== 'wss:') {
+      throw new Error('URL must use ws:// or wss://');
+    }
+    if (window.location.protocol === 'https:' && socketUrl.protocol === 'ws:') {
+      throw new Error('HTTPS pages cannot connect to this ESP32 ws:// server; open the visualizer over HTTP');
+    }
+
+    const socket = new WebSocket(socketUrl.href);
+    socket.binaryType = 'arraybuffer';
+    let connectionErrored = false;
+    let sampleCount = 0;
     ws = socket;
 
     socket.onopen = () => {
       if (ws !== socket) return;
-      console.log('WS OPEN');
       wsConnected = true;
       connectWsBtn.disabled = false;
       connectWsBtn.textContent = 'Disconnect';
-      setWsStatus(`Connected (${url})`, 'connected');
+      setWsStatus('Connected; waiting for sensor data...', 'connected');
       setMainStatus('Connected via Wi-Fi WebSocket', 'connected');
     };
 
     socket.onmessage = (event) => {
       if (ws !== socket) return;
-      console.log('WS RX:', event.data);
+      let payload;
       if (typeof event.data === 'string') {
-        parseIncomingSample(event.data);
+        payload = event.data;
+      } else if (event.data instanceof ArrayBuffer) {
+        payload = new TextDecoder().decode(event.data);
+      } else {
+        setWsStatus('Connected, but received an unsupported data frame', 'error');
+        return;
+      }
+
+      if (parseIncomingSample(payload)) {
+        sampleCount += 1;
+        setWsStatus(`Receiving sensor data (${sampleCount} samples)`, 'connected');
+      } else {
+        const preview = payload.trim().slice(0, 40);
+        setWsStatus(
+          `Received data, but could not parse it${preview ? `: ${preview}` : ''}`,
+          'error'
+        );
       }
     };
 
     socket.onerror = () => {
       if (ws !== socket) return;
-      setWsStatus('WebSocket error', 'error');
+      connectionErrored = true;
+      setWsStatus('Network error: verify the ESP32 Wi-Fi and WebSocket URL', 'error');
     };
 
     socket.onclose = () => {
@@ -471,7 +511,10 @@ connectWsBtn?.addEventListener('click', () => {
       ws = null;
       connectWsBtn.disabled = false;
       connectWsBtn.textContent = 'Connect Wi-Fi';
-      setWsStatus(wasConnected ? 'Disconnected' : 'Connection failed', wasConnected ? '' : 'error');
+      setWsStatus(
+        wasConnected ? 'Disconnected' : connectionErrored ? 'Connection failed; check ESP32 Wi-Fi and URL' : 'Connection closed before connecting',
+        wasConnected ? '' : 'error'
+      );
       if (!serialConnected) {
         setMainStatus('Disconnected (manual drag active)');
       }
@@ -479,7 +522,7 @@ connectWsBtn?.addEventListener('click', () => {
   } catch (err) {
     ws = null;
     wsConnected = false;
-    setWsStatus(`Invalid URL: ${err.message}`, 'error');
+    setWsStatus(`WebSocket setup failed: ${err.message}`, 'error');
     connectWsBtn.disabled = false;
     connectWsBtn.textContent = 'Connect Wi-Fi';
   }

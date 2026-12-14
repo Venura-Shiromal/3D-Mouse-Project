@@ -1,4 +1,6 @@
 #include <stdio.h>
+#include <stdbool.h>
+#include <stdlib.h>
 #include <string.h>
 #include <math.h>
 #include "freertos/FreeRTOS.h"
@@ -68,6 +70,18 @@ static void wifi_ap_event_handler(void *arg, esp_event_base_t event_base,
     }
 }
 
+static void wifi_ap_ip_event_handler(void *arg, esp_event_base_t event_base,
+                                     int32_t event_id, void *event_data)
+{
+    (void)arg;
+    (void)event_base;
+
+    if (event_id == IP_EVENT_ASSIGNED_IP_TO_CLIENT) {
+        ip_event_assigned_ip_to_client_t *event = (ip_event_assigned_ip_to_client_t *)event_data;
+        ESP_LOGI(TAG, "WebSocket client assigned IP: " IPSTR, IP2STR(&event->ip));
+    }
+}
+
 static void wifi_init_softap(void)
 {
     ESP_ERROR_CHECK(esp_netif_init());
@@ -80,6 +94,11 @@ static void wifi_init_softap(void)
     ESP_ERROR_CHECK(esp_event_handler_instance_register(WIFI_EVENT,
                                                         ESP_EVENT_ANY_ID,
                                                         &wifi_ap_event_handler,
+                                                        NULL,
+                                                        NULL));
+    ESP_ERROR_CHECK(esp_event_handler_instance_register(IP_EVENT,
+                                                        IP_EVENT_ASSIGNED_IP_TO_CLIENT,
+                                                        &wifi_ap_ip_event_handler,
                                                         NULL,
                                                         NULL));
 
@@ -101,28 +120,27 @@ static void wifi_init_softap(void)
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &wifi_config));
     ESP_ERROR_CHECK(esp_wifi_start());
 
-    ESP_LOGI(TAG, "SoftAP ready -> SSID: %s | PASS: %s | WS: ws://192.168.4.1/ws",
-             AP_SSID, AP_PASS);
+    ESP_LOGI(TAG, "SoftAP ready -> SSID: %s | WebSocket: ws://192.168.4.1/ws", AP_SSID);
 }
 
 // -------- WebSocket Server --------
-static esp_err_t ws_handler(httpd_req_t *req)
+static esp_err_t ws_post_handshake_cb(httpd_req_t *req)
 {
     int sockfd = httpd_req_to_sockfd(req);
 
-    if (req->method == HTTP_GET) {
-        if (httpd_ws_get_fd_info(req->handle, sockfd) != HTTPD_WS_CLIENT_WEBSOCKET) {
-            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "WebSocket upgrade required");
-            return ESP_FAIL;
-        }
-
-        if (s_ws_mutex && xSemaphoreTake(s_ws_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
-            s_ws_client_fd = sockfd;
-            xSemaphoreGive(s_ws_mutex);
-        }
-        ESP_LOGI(TAG, "WebSocket client connected (fd=%d)", sockfd);
-        return ESP_OK;
+    if (xSemaphoreTake(s_ws_mutex, portMAX_DELAY) != pdTRUE) {
+        return ESP_FAIL;
     }
+    s_ws_client_fd = sockfd;
+    xSemaphoreGive(s_ws_mutex);
+
+    ESP_LOGI(TAG, "WebSocket client connected (fd=%d)", sockfd);
+    return ESP_OK;
+}
+
+static esp_err_t ws_handler(httpd_req_t *req)
+{
+    int sockfd = httpd_req_to_sockfd(req);
 
     httpd_ws_frame_t ws_pkt;
     memset(&ws_pkt, 0, sizeof(httpd_ws_frame_t));
@@ -169,28 +187,53 @@ static void ws_close_cb(httpd_handle_t hd, int sockfd)
     }
 }
 
-static void start_ws_server(void)
+static esp_err_t start_ws_server(void)
 {
     if (!s_ws_mutex) {
         s_ws_mutex = xSemaphoreCreateMutex();
+    }
+    if (!s_ws_mutex) {
+        ESP_LOGE(TAG, "Failed to create WebSocket client mutex");
+        return ESP_ERR_NO_MEM;
     }
 
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.close_fn = ws_close_cb;
 
-    if (httpd_start(&s_ws_server, &config) == ESP_OK) {
-        httpd_uri_t ws_uri = {
-            .uri = "/ws",
-            .method = HTTP_GET,
-            .handler = ws_handler,
-            .user_ctx = NULL,
-            .is_websocket = true
-        };
-        httpd_register_uri_handler(s_ws_server, &ws_uri);
-        ESP_LOGI(TAG, "WebSocket server listening on /ws");
-    } else {
-        ESP_LOGE(TAG, "Failed to start HTTP/WebSocket server");
+    esp_err_t err = httpd_start(&s_ws_server, &config);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to start HTTP/WebSocket server: %s", esp_err_to_name(err));
+        return err;
     }
+
+    httpd_uri_t ws_uri = {
+        .uri = "/ws",
+        .method = HTTP_GET,
+        .handler = ws_handler,
+        .user_ctx = NULL,
+        .is_websocket = true,
+        .ws_post_handshake_cb = ws_post_handshake_cb
+    };
+    err = httpd_register_uri_handler(s_ws_server, &ws_uri);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to register WebSocket endpoint /ws: %s", esp_err_to_name(err));
+        httpd_stop(s_ws_server);
+        s_ws_server = NULL;
+        return err;
+    }
+
+    ESP_LOGI(TAG, "WebSocket server listening on /ws");
+    return ESP_OK;
+}
+
+static int get_ws_client_fd(void)
+{
+    int client_fd = -1;
+    if (s_ws_mutex && xSemaphoreTake(s_ws_mutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+        client_fd = s_ws_client_fd;
+        xSemaphoreGive(s_ws_mutex);
+    }
+    return client_fd;
 }
 
 static void ws_send_work_cb(void *arg)
@@ -221,12 +264,7 @@ static void send_rpy_ws(const char *line)
         return;
     }
 
-    int target_fd = -1;
-    if (s_ws_mutex && xSemaphoreTake(s_ws_mutex, pdMS_TO_TICKS(10)) == pdTRUE) {
-        target_fd = s_ws_client_fd;
-        xSemaphoreGive(s_ws_mutex);
-    }
-
+    int target_fd = get_ws_client_fd();
     if (target_fd < 0) {
         return;
     }
@@ -262,6 +300,10 @@ static esp_err_t mpu6500_init(i2c_master_dev_handle_t dev)
     uint8_t who_am_i = 0;
     ESP_ERROR_CHECK(mpu_read_regs(dev, REG_WHO_AM_I, &who_am_i, 1));
     ESP_LOGI(TAG, "MPU-6500 WHO_AM_I = 0x%02X", who_am_i);
+    if (who_am_i != 0x70) {
+        ESP_LOGE(TAG, "Unexpected MPU-6500 WHO_AM_I value 0x%02X (expected 0x70)", who_am_i);
+        return ESP_ERR_NOT_FOUND;
+    }
 
     ESP_ERROR_CHECK(mpu_write_reg(dev, REG_PWR_MGMT_1, 0x01));
     vTaskDelay(pdMS_TO_TICKS(50));
@@ -332,6 +374,12 @@ static void imu_stream_task(void *arg)
     float bias_gy = (valid_cal > 0) ? (float)(sum_gy / valid_cal) : 0.0f;
     float bias_gz = (valid_cal > 0) ? (float)(sum_gz / valid_cal) : 0.0f;
 
+    if (valid_cal == 0) {
+        ESP_LOGE(TAG, "Gyro calibration failed: no sensor samples were read");
+        vTaskDelete(NULL);
+        return;
+    }
+
     ESP_LOGI(TAG, "Gyro bias ready: gx=%.3f gy=%.3f gz=%.3f", bias_gx, bias_gy, bias_gz);
 
     float roll = 0.0f;
@@ -346,7 +394,9 @@ static void imu_stream_task(void *arg)
         vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(LOOP_PERIOD_MS));
 
         float ax, ay, az, gx, gy, gz;
-        if (mpu6500_read_scaled(mpu_dev, &ax, &ay, &az, &gx, &gy, &gz) != ESP_OK) {
+        esp_err_t err = mpu6500_read_scaled(mpu_dev, &ax, &ay, &az, &gx, &gy, &gz);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "MPU-6500 read failed: %s", esp_err_to_name(err));
             continue;
         }
 
@@ -392,7 +442,7 @@ void app_main(void)
     ESP_ERROR_CHECK(ret);
 
     wifi_init_softap();
-    start_ws_server();
+    ESP_ERROR_CHECK(start_ws_server());
 
     i2c_master_bus_config_t bus_cfg = {
         .i2c_port = I2C_NUM_0,
@@ -415,5 +465,7 @@ void app_main(void)
 
     ESP_ERROR_CHECK(mpu6500_init(mpu_dev));
 
-    xTaskCreate(imu_stream_task, "imu_stream_task", 4096, mpu_dev, 5, NULL);
+    if (xTaskCreate(imu_stream_task, "imu_stream_task", 4096, mpu_dev, 5, NULL) != pdPASS) {
+        ESP_LOGE(TAG, "Failed to create MPU-6500 streaming task");
+    }
 }
