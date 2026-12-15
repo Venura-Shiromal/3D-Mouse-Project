@@ -13,7 +13,9 @@
 #include "nvs_flash.h"
 #include "esp_mac.h"
 #include "esp_http_server.h"
+#include "esp_timer.h"
 #include "driver/i2c_master.h"
+#include "driver/gpio.h"
 
 // -------- Wi-Fi SoftAP Config --------
 #define AP_SSID              "MPU-6500-Test"
@@ -39,12 +41,30 @@
 #define GZ_DEADBAND_DPS      0.60f
 #define CAL_SAMPLES          800
 #define LOOP_PERIOD_MS       50
+#define FINGER_DEBOUNCE_MS   25
+#define FINGER_SAMPLE_MS     5
 
 static const char *TAG = "GLOVE_AP_WS";
 
 static httpd_handle_t s_ws_server = NULL;
 static int s_ws_client_fd = -1;
 static SemaphoreHandle_t s_ws_mutex = NULL;
+
+static const gpio_num_t s_finger_gpios[] = {
+    GPIO_NUM_1,  // Index
+    GPIO_NUM_42, // Middle
+    GPIO_NUM_2,  // Pinky
+};
+
+typedef struct {
+    bool candidate_active;
+    bool stable_active;
+    int64_t candidate_since_us;
+} finger_debounce_t;
+
+static finger_debounce_t s_finger_debounce[3];
+static uint8_t s_finger_states[3];
+static portMUX_TYPE s_finger_states_mux = portMUX_INITIALIZER_UNLOCKED;
 
 typedef struct {
     httpd_handle_t hd;
@@ -283,6 +303,68 @@ static void send_rpy_ws(const char *line)
     }
 }
 
+static void finger_gpio_init(void)
+{
+    const uint64_t pin_mask =
+        (1ULL << GPIO_NUM_1) |
+        (1ULL << GPIO_NUM_42) |
+        (1ULL << GPIO_NUM_2);
+    gpio_config_t config = {
+        .pin_bit_mask = pin_mask,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    ESP_ERROR_CHECK(gpio_config(&config));
+
+    int64_t now_us = esp_timer_get_time();
+    for (size_t i = 0; i < sizeof(s_finger_gpios) / sizeof(s_finger_gpios[0]); i++) {
+        bool active = gpio_get_level(s_finger_gpios[i]) == 0;
+        s_finger_debounce[i].candidate_active = active;
+        s_finger_debounce[i].stable_active = active;
+        s_finger_debounce[i].candidate_since_us = now_us;
+        s_finger_states[i] = active ? 1 : 0;
+    }
+}
+
+static void finger_gpio_task(void *arg)
+{
+    (void)arg;
+    const int64_t debounce_us = FINGER_DEBOUNCE_MS * 1000;
+    TickType_t sample_period = pdMS_TO_TICKS(FINGER_SAMPLE_MS);
+    if (sample_period == 0) {
+        sample_period = 1;
+    }
+
+    while (1) {
+        int64_t now_us = esp_timer_get_time();
+        for (size_t i = 0; i < sizeof(s_finger_gpios) / sizeof(s_finger_gpios[0]); i++) {
+            bool active = gpio_get_level(s_finger_gpios[i]) == 0;
+            finger_debounce_t *debounce = &s_finger_debounce[i];
+
+            if (active != debounce->candidate_active) {
+                debounce->candidate_active = active;
+                debounce->candidate_since_us = now_us;
+            } else if (active != debounce->stable_active &&
+                       now_us - debounce->candidate_since_us >= debounce_us) {
+                debounce->stable_active = active;
+                taskENTER_CRITICAL(&s_finger_states_mux);
+                s_finger_states[i] = active ? 1 : 0;
+                taskEXIT_CRITICAL(&s_finger_states_mux);
+            }
+        }
+        vTaskDelay(sample_period);
+    }
+}
+
+static void get_finger_states(uint8_t states[3])
+{
+    taskENTER_CRITICAL(&s_finger_states_mux);
+    memcpy(states, s_finger_states, sizeof(s_finger_states));
+    taskEXIT_CRITICAL(&s_finger_states_mux);
+}
+
 // -------- MPU-6500 I2C Helpers --------
 static esp_err_t mpu_write_reg(i2c_master_dev_handle_t dev, uint8_t reg, uint8_t val)
 {
@@ -423,8 +505,13 @@ static void imu_stream_task(void *arg)
             yaw = wrap_deg_180(yaw + gz * dt);
         }
 
+        uint8_t fingers[3];
+        get_finger_states(fingers);
+
         char line[64];
-        int len = snprintf(line, sizeof(line), "RPY:%.2f,%.2f,%.2f\n", roll, pitch, yaw);
+        int len = snprintf(line, sizeof(line), "RPY:%.2f,%.2f,%.2f,F:%u%u%u\n",
+                           roll, pitch, yaw,
+                           (unsigned)fingers[0], (unsigned)fingers[1], (unsigned)fingers[2]);
         if (len > 0 && len < (int)sizeof(line)) {
             printf("%s", line);
             send_rpy_ws(line);
@@ -464,6 +551,11 @@ void app_main(void)
     ESP_ERROR_CHECK(i2c_master_bus_add_device(bus_handle, &dev_cfg, &mpu_dev));
 
     ESP_ERROR_CHECK(mpu6500_init(mpu_dev));
+
+    finger_gpio_init();
+    if (xTaskCreate(finger_gpio_task, "finger_gpio_task", 2048, NULL, 6, NULL) != pdPASS) {
+        ESP_LOGE(TAG, "Failed to create debounced finger GPIO task");
+    }
 
     if (xTaskCreate(imu_stream_task, "imu_stream_task", 4096, mpu_dev, 5, NULL) != pdPASS) {
         ESP_LOGE(TAG, "Failed to create MPU-6500 streaming task");

@@ -84,6 +84,10 @@ const jointMat = new THREE.MeshStandardMaterial({
   metalness: 0.5,
 });
 
+const fingerRig = {};
+const fingerTargets = { index: 0, middle: 0, pinky: 0 };
+const fingerNames = Object.keys(fingerTargets);
+
 // Trapezoid palm body (wider at knuckles -Z, narrower at wrist +Z)
 const palmShape = new THREE.Shape();
 palmShape.moveTo(-0.46, -0.68); // wrist-left (+Z after rotation)
@@ -107,6 +111,7 @@ modelGroup.add(palm);
 
 // Helper to build a 2-segment finger with a knuckle joint
 function addFinger({
+  name,
   x,
   y = 0,
   z,
@@ -145,13 +150,24 @@ function addFinger({
   midJoint.add(distMesh);
 
   modelGroup.add(fingerRoot);
+  fingerRig[name] = {
+    root: fingerRoot,
+    midJoint,
+    x,
+    z,
+    proxLen,
+    distLen,
+    baseRootRotationY: fingerRoot.rotation.y,
+    baseMidRotationY: midJoint.rotation.y,
+  };
 }
 
 // Thumb
 addFinger({
-  x: -0.72,
+  name: 'thumb',
+  x: -0.62,
   y: -0.02,
-  z: 0.35,
+  z: -0.12,
   yaw: 0.65,
   pitch: -0.15,
   proxLen: 0.46,
@@ -161,6 +177,7 @@ addFinger({
 
 // Index finger
 addFinger({
+  name: 'index',
   x: -0.46,
   y: 0.01,
   z: -0.48,
@@ -173,6 +190,7 @@ addFinger({
 
 // Middle finger
 addFinger({
+  name: 'middle',
   x: -0.15,
   y: 0.02,
   z: -0.48,
@@ -185,6 +203,7 @@ addFinger({
 
 // Ring finger
 addFinger({
+  name: 'ring',
   x: 0.16,
   y: 0.01,
   z: -0.48,
@@ -197,6 +216,7 @@ addFinger({
 
 // Pinky finger
 addFinger({
+  name: 'pinky',
   x: 0.46,
   y: -0.01,
   z: -0.45,
@@ -206,6 +226,12 @@ addFinger({
   distLen: 0.38,
   radius: 0.09,
 });
+
+for (const name of Object.keys(fingerTargets)) {
+  if (!fingerRig[name]) {
+    console.warn(`Finger rig node "${name}" was not found; bend input will be ignored.`);
+  }
+}
 
 // --- Orientation & Calibration State ---
 let rawRoll = 0;
@@ -229,6 +255,64 @@ let ws = null;
 let wsConnected = false;
 
 const degToRad = (deg) => (deg * Math.PI) / 180;
+
+function updateFingerStates(flags) {
+  for (let i = 0; i < 3; i++) {
+    fingerTargets[fingerNames[i]] = flags[i] === '1' ? 1 : 0;
+  }
+}
+
+function parseFingerFlags(value) {
+  if (typeof value === 'string' && /^[01]{3}$/.test(value)) {
+    updateFingerStates(value);
+    return true;
+  }
+  if (
+    Array.isArray(value) &&
+    value.length === 3 &&
+    value.every((flag) => flag === 0 || flag === 1 || typeof flag === 'boolean')
+  ) {
+    updateFingerStates(value.map((flag) => (flag === 1 || flag === true ? '1' : '0')).join(''));
+    return true;
+  }
+  return false;
+}
+
+function solveFingerPose(rig, target) {
+  const dx = target.x - rig.x;
+  const dz = target.z - rig.z;
+  const maxReach = rig.proxLen + rig.distLen;
+  const minReach = Math.abs(rig.proxLen - rig.distLen);
+  const distance = THREE.MathUtils.clamp(
+    Math.hypot(dx, dz),
+    minReach + 1e-4,
+    maxReach - 1e-4
+  );
+  const cosJoint = THREE.MathUtils.clamp(
+    (distance * distance - rig.proxLen * rig.proxLen - rig.distLen * rig.distLen) /
+      (2 * rig.proxLen * rig.distLen),
+    -1,
+    1
+  );
+  const jointAngle = Math.acos(cosJoint);
+  const baseToTargetAngle = Math.atan2(-dx, -dz);
+  const jointOffset = Math.atan2(
+    rig.distLen * Math.sin(jointAngle),
+    rig.proxLen + rig.distLen * Math.cos(jointAngle)
+  );
+
+  return {
+    rootYaw: baseToTargetAngle - jointOffset,
+    midYaw: jointAngle,
+  };
+}
+
+function getPinchPoint(fingerRigNode, thumbRigNode) {
+  return {
+    x: (fingerRigNode.x + thumbRigNode.x) / 2,
+    z: (fingerRigNode.z + thumbRigNode.z) / 2 - 0.45,
+  };
+}
 
 function hasLiveSensor() {
   return serialConnected || wsConnected;
@@ -271,29 +355,37 @@ function parseIncomingSample(line) {
   if (trimmed.startsWith('{')) {
     try {
       const data = JSON.parse(trimmed);
-      let updated = false;
+      let orientationUpdated = false;
+      let fingerUpdated = false;
       if (typeof data.roll === 'number' && Number.isFinite(data.roll)) {
         rawRoll = data.roll;
-        updated = true;
+        orientationUpdated = true;
       }
       if (typeof data.pitch === 'number' && Number.isFinite(data.pitch)) {
         rawPitch = data.pitch;
-        updated = true;
+        orientationUpdated = true;
       }
       if (typeof data.yaw === 'number' && Number.isFinite(data.yaw)) {
         rawYaw = data.yaw;
-        updated = true;
+        orientationUpdated = true;
       }
-      if (!updated) return false;
-      applyOrientation();
+      if (data.fingers !== undefined) {
+        fingerUpdated = parseFingerFlags(data.fingers);
+      }
+      if (!orientationUpdated && !fingerUpdated) return false;
+      if (orientationUpdated) applyOrientation();
       return true;
     } catch {
       return false;
     }
   }
 
+  const fingerMatch = trimmed.match(/(?:^|[,;\s])F:\s*([01]{3})(?=$|[,;\s])/i);
+  const fingerUpdated = fingerMatch ? parseFingerFlags(fingerMatch[1]) : false;
+  const orientationText = trimmed.replace(/(?:^|[,;\s])F:\s*[01]{3}(?=$|[,;\s])/i, ' ');
+
   // Support CSV, whitespace-separated, or labeled numbers (e.g. "1.2,-0.5,10.0" or "R:1.2 P:-0.5 Y:10.0")
-  const matches = trimmed.match(/[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?/g);
+  const matches = orientationText.match(/[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?/g);
   if (matches && matches.length >= 2) {
     const nums = matches.slice(0, 3).map(Number);
     if (nums.every(Number.isFinite)) {
@@ -304,7 +396,7 @@ function parseIncomingSample(line) {
       return true;
     }
   }
-  return false;
+  return fingerUpdated;
 }
 
 // --- Web Serial Handling ---
@@ -612,8 +704,60 @@ window.addEventListener('resize', () => {
 
 applyOrientation();
 
+const animationTimer = new THREE.Timer();
+animationTimer.connect(document);
+
 function animate() {
   requestAnimationFrame(animate);
+  animationTimer.update();
+  const smoothing = 1 - Math.exp(-12 * animationTimer.getDelta());
+
+  const thumbRig = fingerRig.thumb;
+  const activePinchPoints = [];
+  for (const [name, target] of Object.entries(fingerTargets)) {
+    const rig = fingerRig[name];
+    if (!rig) continue;
+
+    let pose = {
+      rootYaw: rig.baseRootRotationY,
+      midYaw: rig.baseMidRotationY,
+    };
+    if (target) {
+      const pinchPoint = getPinchPoint(rig, thumbRig);
+      pose = solveFingerPose(rig, pinchPoint);
+      activePinchPoints.push(pinchPoint);
+    }
+
+    rig.root.rotation.y = THREE.MathUtils.lerp(rig.root.rotation.y, pose.rootYaw, smoothing);
+    rig.midJoint.rotation.y = THREE.MathUtils.lerp(rig.midJoint.rotation.y, pose.midYaw, smoothing);
+  }
+
+  if (thumbRig) {
+    let thumbPose = {
+      rootYaw: thumbRig.baseRootRotationY,
+      midYaw: thumbRig.baseMidRotationY,
+    };
+    if (activePinchPoints.length) {
+      const target = activePinchPoints.reduce(
+        (sum, point) => ({ x: sum.x + point.x, z: sum.z + point.z }),
+        { x: 0, z: 0 }
+      );
+      target.x /= activePinchPoints.length;
+      target.z /= activePinchPoints.length;
+      thumbPose = solveFingerPose(thumbRig, target);
+    }
+    thumbRig.root.rotation.y = THREE.MathUtils.lerp(
+      thumbRig.root.rotation.y,
+      thumbPose.rootYaw,
+      smoothing
+    );
+    thumbRig.midJoint.rotation.y = THREE.MathUtils.lerp(
+      thumbRig.midJoint.rotation.y,
+      thumbPose.midYaw,
+      smoothing
+    );
+  }
+
   renderer.render(scene, camera);
 }
 animate();
