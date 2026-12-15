@@ -48,7 +48,7 @@ internal pull-ups.
 | Middle | GPIO 42 |
 | Pinky | GPIO 2 |
 
-Connect a normally-open button or switch between each GPIO and GND. The frame
+Connect a normally-open button or switch between each GPIO and GND (currently using wires with exposed copper). The frame
 maps the states in this order: `F:<index><middle><pinky>`.
 
 Each input is sampled every 5 ms and requires a stable 25 ms state change.
