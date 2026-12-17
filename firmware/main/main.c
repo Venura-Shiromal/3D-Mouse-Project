@@ -162,6 +162,42 @@ static esp_err_t ws_post_handshake_cb(httpd_req_t *req)
     return ESP_OK;
 }
 
+static void request_calibration(const char *source)
+{
+    bool accepted = false;
+    taskENTER_CRITICAL(&s_calibration_mux);
+    if (!s_calibration_requested && !s_calibration_in_progress) {
+        s_calibration_requested = true;
+        accepted = true;
+    }
+    taskEXIT_CRITICAL(&s_calibration_mux);
+
+    if (accepted) {
+        ESP_LOGI(TAG, "%s requested gyro calibration", source);
+    } else {
+        ESP_LOGW(TAG, "Ignoring %s calibration request while calibration is active", source);
+    }
+}
+
+static void serial_command_task(void *arg)
+{
+    (void)arg;
+    char line[64];
+
+    while (1) {
+        if (!fgets(line, sizeof(line), stdin)) {
+            clearerr(stdin);
+            vTaskDelay(pdMS_TO_TICKS(20));
+            continue;
+        }
+
+        line[strcspn(line, "\r\n")] = '\0';
+        if (strcmp(line, "CALIBRATE") == 0) {
+            request_calibration("USB Serial");
+        }
+    }
+}
+
 static esp_err_t ws_handler(httpd_req_t *req)
 {
     int sockfd = httpd_req_to_sockfd(req);
@@ -203,19 +239,7 @@ static esp_err_t ws_handler(httpd_req_t *req)
         }
 
         if (ws_pkt.type == HTTPD_WS_TYPE_TEXT && strcmp((char *)buf, "CALIBRATE") == 0) {
-            bool accepted = false;
-            taskENTER_CRITICAL(&s_calibration_mux);
-            if (!s_calibration_requested && !s_calibration_in_progress) {
-                s_calibration_requested = true;
-                accepted = true;
-            }
-            taskEXIT_CRITICAL(&s_calibration_mux);
-
-            if (accepted) {
-                ESP_LOGI(TAG, "Browser requested gyro calibration");
-            } else {
-                ESP_LOGW(TAG, "Ignoring calibration request while calibration is active");
-            }
+            request_calibration("WebSocket");
         }
         free(buf);
     }
@@ -487,7 +511,7 @@ static void imu_stream_task(void *arg)
     }
 
     const float dt = (float)imu_period / (float)configTICK_RATE_HZ;
-    const float alpha = powf(1.0f, dt * 1000.0f / LOOP_PERIOD_MS);
+    const float alpha = powf(0.995f, (dt * 1000.0f) / LOOP_PERIOD_MS);
     int samples_per_stream = (int)lroundf((LOOP_PERIOD_MS / 1000.0f) / dt);
     if (samples_per_stream < 1) {
         samples_per_stream = 1;
@@ -572,6 +596,8 @@ static void imu_stream_task(void *arg)
 
             ESP_LOGI(TAG, "Gyro bias ready: gx=%.3f gy=%.3f gz=%.3f",
                      bias_gx, bias_gy, bias_gz);
+            printf("CAL_DONE\n");
+            fflush(stdout);
             send_rpy_ws("CAL_DONE\n");
         }
 
@@ -633,6 +659,10 @@ void app_main(void)
     finger_gpio_init();
     if (xTaskCreate(finger_gpio_task, "finger_gpio_task", 2048, NULL, 6, NULL) != pdPASS) {
         ESP_LOGE(TAG, "Failed to create debounced finger GPIO task");
+    }
+
+    if (xTaskCreate(serial_command_task, "serial_command_task", 4096, NULL, 4, NULL) != pdPASS) {
+        ESP_LOGE(TAG, "Failed to create USB Serial command task");
     }
 
     if (xTaskCreate(imu_stream_task, "imu_stream_task", 4096, mpu_dev, 5, NULL) != pdPASS) {

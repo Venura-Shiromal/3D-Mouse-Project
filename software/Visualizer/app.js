@@ -71,6 +71,14 @@ scene.add(axesHelper);
 const modelGroup = new THREE.Group();
 scene.add(modelGroup);
 
+const rollAxis = new THREE.Vector3(1, 0, 0);
+const pitchAxis = new THREE.Vector3(0, 0, -1);
+const yawAxis = new THREE.Vector3(0, 1, 0);
+const rollQuaternion = new THREE.Quaternion();
+const pitchQuaternion = new THREE.Quaternion();
+const yawQuaternion = new THREE.Quaternion();
+const modelQuaternion = new THREE.Quaternion();
+
 const palmMat = new THREE.MeshStandardMaterial({
   color: 0x1e293b,
   roughness: 0.42,
@@ -249,9 +257,9 @@ let manualRoll = 0;
 let manualPitch = 0;
 let manualYaw = 0;
 
-let displayedRoll = 0;
-let displayedPitch = 0;
-let displayedYaw = 0;
+let modelRoll = 0;
+let modelPitch = 0;
+let modelYaw = 0;
 let calibrationCountdownTimer = null;
 let calibrationCountdown = 0;
 
@@ -333,10 +341,12 @@ function hasLiveSensor() {
   return serialConnected || wsConnected;
 }
 
-function updateReadouts(rollDeg, pitchDeg, yawDeg) {
-  if (rollValEl) rollValEl.textContent = `${pitchDeg.toFixed(1)}°`;
-  if (pitchValEl) pitchValEl.textContent = `${rollDeg.toFixed(1)}°`;
-  if (yawValEl) yawValEl.textContent = `${yawDeg.toFixed(1)}°`;
+function updateReadouts(modelRollDeg, modelPitchDeg, modelYawDeg) {
+  const rollReadoutDeg = modelPitchDeg;
+  const pitchReadoutDeg = modelRollDeg;
+  if (rollValEl) rollValEl.textContent = `${rollReadoutDeg.toFixed(1)}°`;
+  if (pitchValEl) pitchValEl.textContent = `${pitchReadoutDeg.toFixed(1)}°`;
+  if (yawValEl) yawValEl.textContent = `${modelYawDeg.toFixed(1)}°`;
 }
 
 function applyOrientation() {
@@ -354,16 +364,17 @@ function applyOrientation() {
     nextYaw = manualYaw;
   }
 
-  if (readoutEnabled.roll) displayedPitch = nextPitch;
-  if (readoutEnabled.pitch) displayedRoll = nextRoll;
-  if (readoutEnabled.yaw) displayedYaw = nextYaw;
+  if (readoutEnabled.pitch) modelRoll = nextRoll;
+  if (readoutEnabled.roll) modelPitch = nextPitch;
+  if (readoutEnabled.yaw) modelYaw = nextYaw;
 
-  modelGroup.rotation.order = 'YXZ';
-  modelGroup.rotation.y = degToRad(displayedYaw);
-  modelGroup.rotation.x = degToRad(displayedRoll);
-  modelGroup.rotation.z = degToRad(-displayedPitch);
+  rollQuaternion.setFromAxisAngle(rollAxis, degToRad(modelRoll));
+  pitchQuaternion.setFromAxisAngle(pitchAxis, degToRad(modelPitch));
+  yawQuaternion.setFromAxisAngle(yawAxis, degToRad(modelYaw));
+  modelQuaternion.copy(yawQuaternion).multiply(rollQuaternion).multiply(pitchQuaternion);
+  modelGroup.quaternion.copy(modelQuaternion);
 
-  updateReadouts(displayedRoll, displayedPitch, displayedYaw);
+  updateReadouts(modelRoll, modelPitch, modelYaw);
 }
 
 function clearCalibrationCountdown() {
@@ -376,12 +387,9 @@ function clearCalibrationCountdown() {
 function finishCalibration() {
   clearCalibrationCountdown();
   calibrationCountdown = 0;
-  offsetRoll = 0;
-  offsetPitch = 0;
-  offsetYaw = 0;
-  rawRoll = 0;
-  rawPitch = 0;
-  rawYaw = 0;
+  offsetRoll = rawRoll;
+  offsetPitch = rawPitch;
+  offsetYaw = rawYaw;
   manualRoll = 0;
   manualPitch = 0;
   manualYaw = 0;
@@ -479,6 +487,7 @@ async function disconnectSerial() {
   }
 
   serialConnected = false;
+  if (!wsConnected) cancelCalibration();
   if (connectBtn) connectBtn.textContent = 'Connect Serial';
   setMainStatus(
     wsConnected ? 'Connected via Wi-Fi WebSocket' : 'Disconnected (manual drag active)',
@@ -501,7 +510,12 @@ async function readSerialLoop() {
           const lines = buffer.split(/\r?\n/);
           buffer = lines.pop() ?? '';
           for (const line of lines) {
-            parseIncomingSample(line);
+            const message = line.trim();
+            if (message === 'CAL_DONE') {
+              finishCalibration();
+            } else {
+              parseIncomingSample(message);
+            }
           }
         }
       }
@@ -517,6 +531,19 @@ async function readSerialLoop() {
       }
       serialReader = null;
     }
+  }
+}
+
+async function sendSerialCommand(command) {
+  if (!serialPort?.writable) {
+    throw new Error('USB Serial is not writable');
+  }
+
+  const writer = serialPort.writable.getWriter();
+  try {
+    await writer.write(new TextEncoder().encode(`${command}\n`));
+  } finally {
+    writer.releaseLock();
   }
 }
 
@@ -692,15 +719,21 @@ connectWsBtn?.addEventListener('click', () => {
 });
 
 // --- Calibrate & Reset Controls ---
-calibrateBtn?.addEventListener('click', () => {
-  if (!ws || ws.readyState !== WebSocket.OPEN) {
-    setMainStatus('Connect to the ESP32 via Wi-Fi before calibrating', 'error');
+calibrateBtn?.addEventListener('click', async () => {
+  const websocketAvailable = ws?.readyState === WebSocket.OPEN;
+  const serialAvailable = serialConnected && Boolean(serialPort?.writable);
+  if (!websocketAvailable && !serialAvailable) {
+    setMainStatus('Connect to the ESP32 via Wi-Fi or USB Serial before calibrating', 'error');
     return;
   }
   if (calibrationCountdownTimer !== null) return;
 
   try {
-    ws.send('CALIBRATE');
+    if (websocketAvailable) {
+      ws.send('CALIBRATE');
+    } else {
+      await sendSerialCommand('CALIBRATE');
+    }
   } catch (err) {
     setMainStatus(`Could not start calibration: ${err.message}`, 'error');
     return;
