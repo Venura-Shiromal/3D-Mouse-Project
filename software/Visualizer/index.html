@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MPU Plate Visualizer — Live Serial & Wi-Fi</title>
+  <title>3D Glove Hand Visualizer — Live Serial & Wi-Fi</title>
   <link rel="stylesheet" href="./style.css" />
   <script type="importmap">
     {
@@ -19,7 +19,7 @@
   <main id="canvas-container"></main>
 
   <aside id="hud">
-    <h1>MPU Plate Visualizer</h1>
+    <h1>3D Glove Hand Visualizer</h1>
     <p id="status" class="status">Disconnected (manual drag active)</p>
 
     <div class="controls-section">
@@ -42,6 +42,13 @@
       <div class="row"><span>Pitch</span><strong id="pitch-val">0.0°</strong></div>
       <div class="row"><span>Yaw</span><strong id="yaw-val">0.0°</strong></div>
     </div>
+
+    <fieldset class="axis-controls">
+      <legend>Enabled motion axes</legend>
+      <label><input id="roll-enabled" type="checkbox" checked /> Roll</label>
+      <label><input id="pitch-enabled" type="checkbox" checked /> Pitch</label>
+      <label><input id="yaw-enabled" type="checkbox" checked /> Yaw</label>
+    </fieldset>
 
     <p class="hint">When disconnected: drag to tilt/turn, hold <strong>Shift</strong> to roll, or use the slider.</p>
 

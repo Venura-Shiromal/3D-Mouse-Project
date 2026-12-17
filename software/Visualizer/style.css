@@ -80,6 +80,33 @@ h1 {
   font-size: 13px;
 }
 
+.axis-controls {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px 10px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  border-radius: 8px;
+  color: #cbd5e1;
+  font-size: 12px;
+}
+
+.axis-controls legend {
+  padding: 0 4px;
+  color: #94a3b8;
+}
+
+.axis-controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.axis-controls input {
+  accent-color: #38bdf8;
+}
+
 .row {
   display: flex;
   justify-content: space-between;

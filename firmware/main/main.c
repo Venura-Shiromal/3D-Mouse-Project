@@ -38,9 +38,10 @@
 #define REG_WHO_AM_I         0x75
 
 #define RAD_TO_DEG           57.2957795f
-#define GZ_DEADBAND_DPS      0.60f
+#define GZ_DEADBAND_DPS      1.20f
 #define CAL_SAMPLES          800
 #define LOOP_PERIOD_MS       50
+#define IMU_SAMPLE_PERIOD_MS 10
 #define FINGER_DEBOUNCE_MS   25
 #define FINGER_SAMPLE_MS     5
 
@@ -49,6 +50,9 @@ static const char *TAG = "GLOVE_AP_WS";
 static httpd_handle_t s_ws_server = NULL;
 static int s_ws_client_fd = -1;
 static SemaphoreHandle_t s_ws_mutex = NULL;
+static portMUX_TYPE s_calibration_mux = portMUX_INITIALIZER_UNLOCKED;
+static bool s_calibration_requested;
+static bool s_calibration_in_progress;
 
 static const gpio_num_t s_finger_gpios[] = {
     GPIO_NUM_1,  // Index
@@ -187,10 +191,33 @@ static esp_err_t ws_handler(httpd_req_t *req)
         }
         ws_pkt.payload = buf;
         ret = httpd_ws_recv_frame(req, &ws_pkt, ws_pkt.len);
-        free(buf);
         if (ret != ESP_OK) {
+            free(buf);
             return ret;
         }
+
+        buf[ws_pkt.len] = '\0';
+        while (ws_pkt.len > 0 &&
+               (buf[ws_pkt.len - 1] == '\r' || buf[ws_pkt.len - 1] == '\n')) {
+            buf[--ws_pkt.len] = '\0';
+        }
+
+        if (ws_pkt.type == HTTPD_WS_TYPE_TEXT && strcmp((char *)buf, "CALIBRATE") == 0) {
+            bool accepted = false;
+            taskENTER_CRITICAL(&s_calibration_mux);
+            if (!s_calibration_requested && !s_calibration_in_progress) {
+                s_calibration_requested = true;
+                accepted = true;
+            }
+            taskEXIT_CRITICAL(&s_calibration_mux);
+
+            if (accepted) {
+                ESP_LOGI(TAG, "Browser requested gyro calibration");
+            } else {
+                ESP_LOGW(TAG, "Ignoring calibration request while calibration is active");
+            }
+        }
+        free(buf);
     }
     return ESP_OK;
 }
@@ -437,49 +464,72 @@ static void imu_stream_task(void *arg)
 {
     i2c_master_dev_handle_t mpu_dev = (i2c_master_dev_handle_t)arg;
 
-    ESP_LOGI(TAG, "Hold sensor still for startup gyro bias calibration (%d samples)...", CAL_SAMPLES);
-    double sum_gx = 0.0, sum_gy = 0.0, sum_gz = 0.0;
-    int valid_cal = 0;
-
-    for (int i = 0; i < CAL_SAMPLES; i++) {
-        float ax, ay, az, gx, gy, gz;
-        if (mpu6500_read_scaled(mpu_dev, &ax, &ay, &az, &gx, &gy, &gz) == ESP_OK) {
-            sum_gx += gx;
-            sum_gy += gy;
-            sum_gz += gz;
-            valid_cal++;
-        }
-        vTaskDelay(pdMS_TO_TICKS(5));
-    }
-
-    float bias_gx = (valid_cal > 0) ? (float)(sum_gx / valid_cal) : 0.0f;
-    float bias_gy = (valid_cal > 0) ? (float)(sum_gy / valid_cal) : 0.0f;
-    float bias_gz = (valid_cal > 0) ? (float)(sum_gz / valid_cal) : 0.0f;
-
-    if (valid_cal == 0) {
-        ESP_LOGE(TAG, "Gyro calibration failed: no sensor samples were read");
-        vTaskDelete(NULL);
-        return;
-    }
-
-    ESP_LOGI(TAG, "Gyro bias ready: gx=%.3f gy=%.3f gz=%.3f", bias_gx, bias_gy, bias_gz);
+    float bias_gx = 0.0f;
+    float bias_gy = 0.0f;
+    float bias_gz = 0.0f;
 
     float roll = 0.0f;
     float pitch = 0.0f;
     float yaw = 0.0f;
+    float roll_reference = 0.0f;
+    float pitch_reference = 0.0f;
     bool initialized = false;
+    bool calibration_active = false;
+    double sum_gx = 0.0;
+    double sum_gy = 0.0;
+    double sum_gz = 0.0;
+    int calibration_samples = 0;
+    int samples_since_stream = 0;
+
+    TickType_t imu_period = pdMS_TO_TICKS(IMU_SAMPLE_PERIOD_MS);
+    if (imu_period == 0) {
+        imu_period = 1;
+    }
+
+    const float dt = (float)imu_period / (float)configTICK_RATE_HZ;
+    const float alpha = powf(1.0f, dt * 1000.0f / LOOP_PERIOD_MS);
+    int samples_per_stream = (int)lroundf((LOOP_PERIOD_MS / 1000.0f) / dt);
+    if (samples_per_stream < 1) {
+        samples_per_stream = 1;
+    }
 
     TickType_t last_wake = xTaskGetTickCount();
-    const float alpha = 0.96f;
 
     while (1) {
-        vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(LOOP_PERIOD_MS));
+        vTaskDelayUntil(&last_wake, imu_period);
+
+        if (!calibration_active) {
+            bool calibration_requested;
+            taskENTER_CRITICAL(&s_calibration_mux);
+            calibration_requested = s_calibration_requested;
+            s_calibration_requested = false;
+            if (calibration_requested) {
+                s_calibration_in_progress = true;
+            }
+            taskEXIT_CRITICAL(&s_calibration_mux);
+
+            if (calibration_requested) {
+                calibration_active = true;
+                sum_gx = 0.0;
+                sum_gy = 0.0;
+                sum_gz = 0.0;
+                calibration_samples = 0;
+                ESP_LOGI(TAG, "Starting browser-requested gyro calibration (%d samples)", CAL_SAMPLES);
+            }
+        }
 
         float ax, ay, az, gx, gy, gz;
         esp_err_t err = mpu6500_read_scaled(mpu_dev, &ax, &ay, &az, &gx, &gy, &gz);
         if (err != ESP_OK) {
             ESP_LOGW(TAG, "MPU-6500 read failed: %s", esp_err_to_name(err));
             continue;
+        }
+
+        if (calibration_active) {
+            sum_gx += gx;
+            sum_gy += gy;
+            sum_gz += gz;
+            calibration_samples++;
         }
 
         gx -= bias_gx;
@@ -490,7 +540,6 @@ static void imu_stream_task(void *arg)
             gz = 0.0f;
         }
 
-        float dt = (float)LOOP_PERIOD_MS / 1000.0f;
         float accel_roll = atan2f(ay, az) * RAD_TO_DEG;
         float accel_pitch = atan2f(-ax, sqrtf(ay * ay + az * az)) * RAD_TO_DEG;
 
@@ -498,6 +547,8 @@ static void imu_stream_task(void *arg)
             roll = accel_roll;
             pitch = accel_pitch;
             yaw = 0.0f;
+            roll_reference = roll;
+            pitch_reference = pitch;
             initialized = true;
         } else {
             roll = wrap_deg_180(alpha * (roll + gx * dt) + (1.0f - alpha) * accel_roll);
@@ -505,12 +556,39 @@ static void imu_stream_task(void *arg)
             yaw = wrap_deg_180(yaw + gz * dt);
         }
 
+        if (calibration_active && calibration_samples >= CAL_SAMPLES) {
+            bias_gx = (float)(sum_gx / calibration_samples);
+            bias_gy = (float)(sum_gy / calibration_samples);
+            bias_gz = (float)(sum_gz / calibration_samples);
+            roll_reference = roll;
+            pitch_reference = pitch;
+            yaw = 0.0f;
+            calibration_active = false;
+            last_wake = xTaskGetTickCount();
+
+            taskENTER_CRITICAL(&s_calibration_mux);
+            s_calibration_in_progress = false;
+            taskEXIT_CRITICAL(&s_calibration_mux);
+
+            ESP_LOGI(TAG, "Gyro bias ready: gx=%.3f gy=%.3f gz=%.3f",
+                     bias_gx, bias_gy, bias_gz);
+            send_rpy_ws("CAL_DONE\n");
+        }
+
+        samples_since_stream++;
+        if (samples_since_stream < samples_per_stream) {
+            continue;
+        }
+        samples_since_stream = 0;
+
         uint8_t fingers[3];
         get_finger_states(fingers);
 
         char line[64];
         int len = snprintf(line, sizeof(line), "RPY:%.2f,%.2f,%.2f,F:%u%u%u\n",
-                           roll, pitch, yaw,
+                           wrap_deg_180(roll - roll_reference),
+                           wrap_deg_180(pitch - pitch_reference),
+                           yaw,
                            (unsigned)fingers[0], (unsigned)fingers[1], (unsigned)fingers[2]);
         if (len > 0 && len < (int)sizeof(line)) {
             printf("%s", line);

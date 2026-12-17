@@ -14,6 +14,9 @@ const wsStatusEl = $('wsStatus');
 const rollValEl = $('roll-val');
 const pitchValEl = $('pitch-val');
 const yawValEl = $('yaw-val');
+const rollEnabledEl = $('roll-enabled');
+const pitchEnabledEl = $('pitch-enabled');
+const yawEnabledEl = $('yaw-enabled');
 const rollSlider = $('roll-slider');
 const resetBtn = $('reset-btn');
 
@@ -246,6 +249,12 @@ let manualRoll = 0;
 let manualPitch = 0;
 let manualYaw = 0;
 
+let displayedRoll = 0;
+let displayedPitch = 0;
+let displayedYaw = 0;
+let calibrationCountdownTimer = null;
+let calibrationCountdown = 0;
+
 let serialConnected = false;
 let serialPort = null;
 let serialReader = null;
@@ -253,6 +262,12 @@ let serialKeepReading = false;
 
 let ws = null;
 let wsConnected = false;
+
+const readoutEnabled = {
+  roll: rollEnabledEl?.checked ?? true,
+  pitch: pitchEnabledEl?.checked ?? true,
+  yaw: yawEnabledEl?.checked ?? true,
+};
 
 const degToRad = (deg) => (deg * Math.PI) / 180;
 
@@ -319,32 +334,74 @@ function hasLiveSensor() {
 }
 
 function updateReadouts(rollDeg, pitchDeg, yawDeg) {
-  if (rollValEl) rollValEl.textContent = `${rollDeg.toFixed(1)}°`;
-  if (pitchValEl) pitchValEl.textContent = `${pitchDeg.toFixed(1)}°`;
+  if (rollValEl) rollValEl.textContent = `${pitchDeg.toFixed(1)}°`;
+  if (pitchValEl) pitchValEl.textContent = `${rollDeg.toFixed(1)}°`;
   if (yawValEl) yawValEl.textContent = `${yawDeg.toFixed(1)}°`;
 }
 
 function applyOrientation() {
-  let displayRoll;
-  let displayPitch;
-  let displayYaw;
+  let nextRoll;
+  let nextPitch;
+  let nextYaw;
 
   if (hasLiveSensor()) {
-    displayRoll = rawRoll - offsetRoll + manualRoll;
-    displayPitch = rawPitch - offsetPitch + manualPitch;
-    displayYaw = rawYaw - offsetYaw + manualYaw;
+    nextRoll = rawRoll - offsetRoll + manualRoll;
+    nextPitch = rawPitch - offsetPitch + manualPitch;
+    nextYaw = rawYaw - offsetYaw + manualYaw;
   } else {
-    displayRoll = manualRoll;
-    displayPitch = manualPitch;
-    displayYaw = manualYaw;
+    nextRoll = manualRoll;
+    nextPitch = manualPitch;
+    nextYaw = manualYaw;
   }
 
-  modelGroup.rotation.order = 'YXZ';
-  modelGroup.rotation.y = degToRad(displayYaw);
-  modelGroup.rotation.x = degToRad(displayRoll);
-  modelGroup.rotation.z = degToRad(-displayPitch);
+  if (readoutEnabled.roll) displayedPitch = nextPitch;
+  if (readoutEnabled.pitch) displayedRoll = nextRoll;
+  if (readoutEnabled.yaw) displayedYaw = nextYaw;
 
-  updateReadouts(displayRoll, displayPitch, displayYaw);
+  modelGroup.rotation.order = 'YXZ';
+  modelGroup.rotation.y = degToRad(displayedYaw);
+  modelGroup.rotation.x = degToRad(displayedRoll);
+  modelGroup.rotation.z = degToRad(-displayedPitch);
+
+  updateReadouts(displayedRoll, displayedPitch, displayedYaw);
+}
+
+function clearCalibrationCountdown() {
+  if (calibrationCountdownTimer !== null) {
+    window.clearInterval(calibrationCountdownTimer);
+    calibrationCountdownTimer = null;
+  }
+}
+
+function finishCalibration() {
+  clearCalibrationCountdown();
+  calibrationCountdown = 0;
+  offsetRoll = 0;
+  offsetPitch = 0;
+  offsetYaw = 0;
+  rawRoll = 0;
+  rawPitch = 0;
+  rawYaw = 0;
+  manualRoll = 0;
+  manualPitch = 0;
+  manualYaw = 0;
+  if (rollSlider) rollSlider.value = '0';
+  if (calibrateBtn) {
+    calibrateBtn.disabled = false;
+    calibrateBtn.textContent = 'Calibrated';
+  }
+  applyOrientation();
+  setMainStatus('Calibration complete; neutral hand pose set', 'connected');
+}
+
+function cancelCalibration() {
+  if (calibrationCountdownTimer === null) return;
+  clearCalibrationCountdown();
+  calibrationCountdown = 0;
+  if (calibrateBtn) {
+    calibrateBtn.disabled = false;
+    calibrateBtn.textContent = 'Calibrate';
+  }
 }
 
 function parseIncomingSample(line) {
@@ -490,6 +547,7 @@ connectBtn?.addEventListener('click', async () => {
 
 // --- WebSocket Handling ---
 function disconnectWebSocket() {
+  cancelCalibration();
   wsConnected = false;
   const currentWs = ws;
   ws = null;
@@ -578,10 +636,22 @@ connectWsBtn?.addEventListener('click', () => {
         return;
       }
 
-      if (parseIncomingSample(payload)) {
-        sampleCount += 1;
+      let samplesReceived = 0;
+      let calibrationCompleted = false;
+      for (const line of payload.split(/\r?\n/)) {
+        const message = line.trim();
+        if (message === 'CAL_DONE') {
+          finishCalibration();
+          calibrationCompleted = true;
+        } else if (parseIncomingSample(message)) {
+          samplesReceived += 1;
+        }
+      }
+
+      if (samplesReceived > 0) {
+        sampleCount += samplesReceived;
         setWsStatus(`Receiving sensor data (${sampleCount} samples)`, 'connected');
-      } else {
+      } else if (!calibrationCompleted) {
         const preview = payload.trim().slice(0, 40);
         setWsStatus(
           `Received data, but could not parse it${preview ? `: ${preview}` : ''}`,
@@ -601,6 +671,7 @@ connectWsBtn?.addEventListener('click', () => {
       const wasConnected = wsConnected;
       wsConnected = false;
       ws = null;
+      cancelCalibration();
       connectWsBtn.disabled = false;
       connectWsBtn.textContent = 'Connect Wi-Fi';
       setWsStatus(
@@ -622,20 +693,56 @@ connectWsBtn?.addEventListener('click', () => {
 
 // --- Calibrate & Reset Controls ---
 calibrateBtn?.addEventListener('click', () => {
-  offsetRoll = rawRoll;
-  offsetPitch = rawPitch;
-  offsetYaw = rawYaw;
-  manualRoll = 0;
-  manualPitch = 0;
-  manualYaw = 0;
-  if (rollSlider) rollSlider.value = '0';
+  if (!ws || ws.readyState !== WebSocket.OPEN) {
+    setMainStatus('Connect to the ESP32 via Wi-Fi before calibrating', 'error');
+    return;
+  }
+  if (calibrationCountdownTimer !== null) return;
+
+  try {
+    ws.send('CALIBRATE');
+  } catch (err) {
+    setMainStatus(`Could not start calibration: ${err.message}`, 'error');
+    return;
+  }
+
+  calibrationCountdown = 8;
+  if (calibrateBtn) {
+    calibrateBtn.disabled = true;
+    calibrateBtn.textContent = `Calibrating (${calibrationCountdown}s)`;
+  }
+  const updateCalibrationPrompt = () => {
+    if (calibrationCountdown > 0) {
+      setMainStatus(
+        `Hold your hand straight and still; calibrating (${calibrationCountdown}s remaining)`,
+        'connecting'
+      );
+      if (calibrateBtn) {
+        calibrateBtn.textContent = `Calibrating (${calibrationCountdown}s)`;
+      }
+      calibrationCountdown -= 1;
+    } else {
+      setMainStatus('Keep your hand straight and still; waiting for calibration to finish', 'connecting');
+      if (calibrateBtn) calibrateBtn.textContent = 'Finishing calibration...';
+    }
+  };
+  updateCalibrationPrompt();
+  calibrationCountdownTimer = window.setInterval(updateCalibrationPrompt, 1000);
+});
+
+rollEnabledEl?.addEventListener('change', () => {
+  readoutEnabled.roll = rollEnabledEl.checked;
   applyOrientation();
-  setMainStatus(
-    hasLiveSensor()
-      ? 'Calibrated zero offset on live stream'
-      : 'Zeroed orientation (no live sensor stream active)',
-    hasLiveSensor() ? 'connected' : ''
-  );
+});
+
+pitchEnabledEl?.addEventListener('change', () => {
+  readoutEnabled.pitch = pitchEnabledEl.checked;
+  applyOrientation();
+});
+
+yawEnabledEl?.addEventListener('change', () => {
+  readoutEnabled.yaw = yawEnabledEl.checked;
+  applyOrientation();
 });
 
 rollSlider?.addEventListener('input', (e) => {
